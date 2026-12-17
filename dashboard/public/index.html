@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoRecap — dashboard</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#2d333b;
+  --text:#e6edf3; --muted:#8b949e; --accent:#4d9feb; --accent2:#2ea043;
+  --warn:#d29922; --danger:#f85149; --chip:#30363d; --radius:10px;
+  font-size:15px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  line-height:1.45;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+button{font-family:inherit}
+input,select,textarea{font-family:inherit;font-size:.95rem}
+
+/* layout */
+header.top{display:flex;align-items:center;gap:1rem;padding:.7rem 1.2rem;
+  background:var(--panel);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:20}
+.logo{font-weight:700;font-size:1.1rem;letter-spacing:.3px}
+.logo span{color:var(--accent)}
+nav{display:flex;gap:.2rem;margin-left:.6rem}
+nav a{padding:.35rem .7rem;border-radius:7px;color:var(--muted);font-weight:500}
+nav a.active,nav a:hover{background:var(--panel2);color:var(--text);text-decoration:none}
+.spacer{flex:1}
+.gdot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px;background:var(--danger)}
+.gdot.on{background:var(--accent2)}
+main{max-width:1180px;margin:0 auto;padding:1.1rem 1.2rem 4rem}
+
+/* warning banner */
+.warn{background:#3d2e10;border:1px solid #6b4e14;color:#e3b341;border-radius:var(--radius);
+  padding:.65rem .9rem;font-size:.88rem;margin-bottom:1rem}
+.warn b{color:#f0c674}
+
+/* cards & tables */
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:1rem 1.1rem;margin-bottom:1rem}
+.card h2{margin:0 0 .8rem;font-size:1.02rem}
+.card h3{margin:1.1rem 0 .5rem;font-size:.92rem;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
+.row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.9rem}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+table.jobs{width:100%;border-collapse:collapse;font-size:.9rem}
+table.jobs th{text-align:left;color:var(--muted);font-weight:600;padding:.45rem .55rem;border-bottom:1px solid var(--border);font-size:.78rem;text-transform:uppercase;letter-spacing:.5px}
+table.jobs td{padding:.55rem;border-bottom:1px solid var(--border);vertical-align:middle}
+table.jobs tr:hover td{background:#1a1f26}
+.fname{font-weight:600;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:900px){
+  table.jobs,table.jobs tbody,table.jobs tr,table.jobs td{display:block;width:100%}
+  table.jobs thead{display:none}
+  table.jobs tr{border:1px solid var(--border);border-radius:8px;margin-bottom:.7rem;padding:.4rem .2rem}
+  table.jobs td{border:none;padding:.25rem .6rem;display:flex;justify-content:space-between;gap:1rem}
+  table.jobs td::before{content:attr(data-l);color:var(--muted);font-size:.75rem;text-transform:uppercase;letter-spacing:.5px}
+  .fname{max-width:none;white-space:normal}
+}
+
+/* chips, progress */
+.chip{display:inline-block;padding:.14rem .55rem;border-radius:20px;font-size:.75rem;font-weight:600;
+  background:var(--chip);color:var(--muted);white-space:nowrap}
+.chip.running{background:#0d2f4a;color:#58a6ff}
+.chip.queued{background:#21262d;color:#8b949e}
+.chip.completed{background:#0f2f1d;color:#3fb950}
+.chip.failed{background:#3d1416;color:#ff7b72}
+.chip.awaiting_review{background:#3b2f10;color:#e3b341}
+.chip.upload_failed_quota{background:#3b2310;color:#f0883e}
+.chip.cancelled{background:#21262d;color:#6e7681}
+.bar{width:110px;height:7px;background:#21262d;border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#7cc4ff);transition:width .6s}
+.stage{color:var(--muted);font-size:.82rem}
+
+/* buttons */
+.btn{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:7px;
+  padding:.42rem .85rem;font-size:.88rem;font-weight:600;cursor:pointer}
+.btn:hover{border-color:#444c56;background:#22272e}
+.btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+.btn.primary:hover{background:#388bfd}
+.btn.good{background:#238636;border-color:#238636;color:#fff}
+.btn.good:hover{background:#2ea043}
+.btn.danger{background:transparent;border-color:#da3633;color:#ff7b72}
+.btn.danger:hover{background:#3d1416}
+.btn.sm{padding:.28rem .6rem;font-size:.8rem}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+
+/* forms */
+label.f{display:block;font-size:.8rem;color:var(--muted);margin:.7rem 0 .25rem;font-weight:600}
+input[type=text],input[type=number],input[type=password],select,textarea{
+  width:100%;background:#0d1117;border:1px solid var(--border);color:var(--text);
+  border-radius:7px;padding:.5rem .65rem}
+textarea{min-height:110px;resize:vertical;line-height:1.5}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
+.hint{font-size:.78rem;color:var(--muted);margin-top:.3rem}
+.switch{display:flex;align-items:center;gap:.6rem;margin:.55rem 0;cursor:pointer;user-select:none}
+.switch input{display:none}
+.track{width:38px;height:21px;background:#21262d;border:1px solid var(--border);border-radius:20px;position:relative;transition:.2s;flex:none}
+.track::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#8b949e;transition:.2s}
+.switch input:checked + .track{background:#1f6feb;border-color:#1f6feb}
+.switch input:checked + .track::after{left:19px;background:#fff}
+
+/* login */
+.login-wrap{min-height:80vh;display:flex;align-items:center;justify-content:center;padding:1rem}
+.login{width:340px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:1.6rem}
+.login h1{margin:0 0 .3rem;font-size:1.3rem}
+.login p{color:var(--muted);font-size:.85rem;margin:0 0 1rem}
+
+/* job detail */
+.meta{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:.6rem;font-size:.87rem}
+.meta div{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:.5rem .7rem}
+.meta b{display:block;color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.5px;margin-bottom:.15rem}
+.stages{display:flex;flex-wrap:wrap;gap:.35rem;margin:.6rem 0}
+.stg{font-size:.72rem;padding:.2rem .5rem;border-radius:6px;background:#21262d;color:#6e7681;border:1px solid transparent}
+.stg.done{background:#0f2f1d;color:#3fb950;border-color:#1a4426}
+.stg.cur{background:#0d2f4a;color:#58a6ff;border-color:#1f4a73;font-weight:700}
+.section-ed{margin-bottom:.7rem}
+.section-ed .hd{display:flex;justify-content:space-between;font-size:.78rem;color:var(--muted);margin-bottom:.25rem}
+.errbox{background:#3d1416;border:1px solid #6e2320;color:#ff7b72;border-radius:8px;padding:.6rem .8rem;font-size:.85rem;margin:.7rem 0;white-space:pre-wrap}
+.okbox{background:#0f2f1d;border:1px solid #1a4426;color:#3fb950;border-radius:8px;padding:.6rem .8rem;font-size:.85rem;margin:.7rem 0}
+
+/* checklist / toast */
+.check{background:#0f2942;border:1px solid #1f4a73;border-radius:var(--radius);padding:.8rem 1rem;margin-bottom:1rem;font-size:.9rem}
+.check ol{margin:.4rem 0 .2rem;padding-left:1.3rem}
+.check li{margin:.2rem 0}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(80px);
+  background:#1c2129;border:1px solid var(--border);color:var(--text);padding:.6rem 1.1rem;
+  border-radius:9px;font-size:.88rem;opacity:0;transition:.3s;z-index:99;max-width:90vw}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast.err{border-color:#6e2320;color:#ff7b72}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.83rem}
+.muted{color:var(--muted)}
+.small{font-size:.8rem}
+.mt{margin-top:.8rem}
+.center{text-align:center}
+</style>
+</head>
+<body>
+
+<!-- ── Login ─────────────────────────────────────────────── -->
+<div id="login" class="login-wrap" hidden>
+  <div class="login">
+    <h1>🎬 Auto<span style="color:var(--accent)">Recap</span></h1>
+    <p>Sign in to the control room.</p>
+    <form id="login-form">
+      <label class="f" for="pw">Admin password</label>
+      <input type="password" id="pw" autocomplete="current-password" required>
+      <div id="login-err" class="errbox" style="display:none"></div>
+      <button class="btn primary mt" style="width:100%" type="submit">Sign in</button>
+    </form>
+  </div>
+</div>
+
+<!-- ── App ───────────────────────────────────────────────── -->
+<div id="app" hidden>
+  <header class="top">
+    <div class="logo">🎬 Auto<span>Recap</span></div>
+    <nav>
+      <a href="#/jobs" id="nav-jobs">Jobs</a>
+      <a href="#/settings" id="nav-settings">Settings</a>
+    </nav>
+    <div class="spacer"></div>
+    <span class="small muted" id="google-state"><span class="gdot"></span>Google</span>
+    <span class="small muted" id="quota-state"></span>
+    <button class="btn sm" id="logout-btn">Logout</button>
+  </header>
+  <main>
+    <div class="warn">⚠️ <b>Legal notice:</b> only process content you own or have the rights to.
+      Recaps of copyrighted films can receive Content ID claims or copyright strikes on YouTube.
+      Every upload includes an AI-voice disclosure in its description.</div>
+    <div id="view"></div>
+  </main>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ───────────────────────── helpers ───────────────────────── */
+const $ = (s, el=document) => el.querySelector(s);
+const STAGES = ['download','probe','transcribe','scenes','understand','script','tts','visuals','assemble','metadata','upload'];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '—';
+const mmss = (sec) => { sec=Math.max(0,Math.round(sec)); const m=Math.floor(sec/60), s=sec%60; return `${m}:${String(s).padStart(2,'0')}`; };
+
+function toast(msg, isErr=false){
+  const t = $('#toast'); t.textContent = msg; t.className = isErr ? 'show err' : 'show';
+  clearTimeout(t._h); t._h = setTimeout(()=> t.className='', 3800);
+}
+
+async function api(path, opts={}){
+  const o = {headers:{'content-type':'application/json'}, ...opts};
+  if (o.body && typeof o.body !== 'string') o.body = JSON.stringify(o.body);
+  const res = await fetch(path, o);
+  if (res.status === 401){ showLogin(); throw new Error('unauthorized'); }
+  let data = null;
+  try { data = await res.json(); } catch {}
+  if (!res.ok) throw new Error((data && (data.error || data.detail)) || `HTTP ${res.status}`);
+  return data;
+}
+
+function showLogin(){ $('#login').hidden = false; $('#app').hidden = true; }
+function showApp(){ $('#login').hidden = true; $('#app').hidden = false; }
+
+/* ───────────────────────── state ───────────────────────── */
+let ME = null, SETTINGS = null, refreshTimer = null;
+
+/* ───────────────────────── views ───────────────────────── */
+function chip(status){ return `<span class="chip ${esc(status)}">${esc(String(status).replace(/_/g,' '))}</span>`; }
+function progressBar(p){ return `<span class="bar"><i style="width:${p||0}%"></i></span> <span class="small muted">${p||0}%</span>`; }
+
+function jobRow(j){
+  const links = [];
+  if (j.github_run_url) links.push(`<a href="${esc(j.github_run_url)}" target="_blank" rel="noopener">Actions</a>`);
+  if (j.youtube_url) links.push(`<a href="${esc(j.youtube_url)}" target="_blank" rel="noopener">YouTube</a>`);
+  if (j.drive_recap_url) links.push(`<a href="${esc(j.drive_recap_url)}" target="_blank" rel="noopener">Drive</a>`);
+  const active = ['queued','running'].includes(j.status);
+  let actions = `<a class="btn sm" href="#/job/${esc(j.id)}">Open</a>`;
+  if (['failed','cancelled','upload_failed_quota'].includes(j.status))
+    actions += ` <button class="btn sm" data-act="retry" data-id="${esc(j.id)}">Retry</button>`;
+  if (active || j.status === 'awaiting_review')
+    actions += ` <button class="btn sm danger" data-act="cancel" data-id="${esc(j.id)}">Cancel</button>`;
+  if (j.status === 'awaiting_review')
+    actions += ` <button class="btn sm good" data-act="approve" data-id="${esc(j.id)}">Approve</button>
+                <button class="btn sm danger" data-act="reject" data-id="${esc(j.id)}">Reject</button>`;
+  return `<tr>
+    <td data-l="File"><div class="fname" title="${esc(j.file_name)}">${esc(j.file_name)}</div>
+      <div class="small muted mono">${esc(j.id.slice(0,8))}</div></td>
+    <td data-l="Status">${chip(j.status)}</td>
+    <td data-l="Progress">${progressBar(j.progress)}</td>
+    <td data-l="Stage"><span class="stage">${esc(j.stage || '—')}${j.message? ' · '+esc(j.message):''}</span></td>
+    <td data-l="Created"><span class="small">${fmtTime(j.created_at)}</span></td>
+    <td data-l="Finished"><span class="small">${fmtTime(j.finished_at)}</span></td>
+    <td data-l="Links"><span class="small">${links.join(' · ') || '—'}</span></td>
+    <td data-l="Error"><span class="small" style="color:#ff7b72">${esc((j.error||'').slice(0,90))}${j.error&&j.error.length>90?'…':''}</span></td>
+    <td data-l="Actions">${actions}</td>
+  </tr>`;
+}
+
+async function viewJobs(){
+  const v = $('#view');
+  const [jd, sd] = await Promise.all([api('/api/jobs'), api('/api/settings')]);
+  SETTINGS = sd;
+  const jobs = jd.jobs || [];
+  const busy = jobs.filter(j => ['queued','running'].includes(j.status));
+  const setupDone = sd.google.connected && sd.settings.drive_folder_id;
+
+  let checklist = '';
+  if (!setupDone){
+    checklist = `<div class="check"><b>⏳ Setup checklist</b><ol>
+      <li>${sd.google.connected?'✅':'☐'} <a href="/api/google/auth">Connect Google</a> (Drive + YouTube, done on this site)</li>
+      <li>${sd.settings.drive_folder_id?'✅':'☐'} Set the source Drive folder in <a href="#/settings">Settings</a></li>
+      <li>☐ Drop videos into the folder, then press <b>Run now</b></li>
+    </ol></div>`;
+  }
+
+  v.innerHTML = `
+    ${checklist}
+    <div class="row" style="margin-bottom:.9rem">
+      <h2 style="margin:0;font-size:1.15rem">Jobs <span class="muted small">(${jobs.length})</span></h2>
+      <div class="spacer"></div>
+      <span class="small muted">${esc(sd.schedule.display)} · uploads today ${sd.uploads_today}/${sd.quota}</span>
+      <button class="btn primary" id="run-now">▶ Run now</button>
+    </div>
+    <div class="card" style="padding:.4rem .6rem">
+      ${jobs.length === 0 ? '<p class="muted center" style="padding:2rem 0">No jobs yet. Connect Google, pick a folder, then hit “Run now” — or wait for the daily schedule.</p>' : `
+      <table class="jobs">
+        <thead><tr><th>File</th><th>Status</th><th>Progress</th><th>Stage</th><th>Created</th><th>Finished</th><th>Links</th><th>Error</th><th>Actions</th></tr></thead>
+        <tbody>${jobs.map(jobRow).join('')}</tbody>
+      </table>`}
+    </div>`;
+
+  $('#run-now').onclick = async (e) => {
+    const b = e.target; b.disabled = true; b.textContent = '…';
+    try {
+      const r = await api('/api/run-now', {method:'POST'});
+      if (r.dispatched) toast(`Dispatched job for the next queued file (${r.job_id.slice(0,8)}…)`);
+      else if (r.error) toast(r.error, true);
+      else toast(`Skipped: ${r.skipped}${r.detail ? ' — '+r.detail : ''}`);
+    } catch(err){ toast(err.message, true); }
+    b.disabled = false; b.textContent = '▶ Run now';
+    render();
+  };
+  bindJobActions(v);
+  autoRefresh(busy.length > 0);   // poll only while something is actually running
+}
+
+function bindJobActions(root){
+  root.querySelectorAll('[data-act]').forEach(btn => {
+    btn.onclick = async () => {
+      const act = btn.dataset.act, id = btn.dataset.id;
+      if (['cancel','reject'].includes(act) && !confirm(`Really ${act} this job?`)) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/jobs/${id}/${act}`, {method:'POST'});
+        toast(`${act} ok`);
+        render();
+      } catch(err){ toast(err.message, true); btn.disabled = false; }
+    };
+  });
+}
+
+function autoRefresh(need){
+  clearInterval(refreshTimer);
+  if (need) refreshTimer = setInterval(() => { if (location.hash.startsWith('#/job/')) return; render(true); }, 8000);
+}
+
+/* ── job detail ── */
+async function viewJob(id){
+  const {job:j} = await api(`/api/jobs/${id}`);
+  const v = $('#view');
+  const review = j.status === 'awaiting_review';
+  const script = j.script || {sections:[]};
+  const sections = script.sections || [];
+
+  // recap chapter timestamps from section narration? we only store movie times;
+  // display movie-time ranges instead.
+  const stgIdx = STAGES.indexOf(j.stage);
+  const stagesHtml = STAGES.map((s,i) => {
+    let cls = '';
+    if (j.status === 'completed' || (stgIdx > -1 && i < stgIdx)) cls = 'done';
+    if (stgIdx === i && j.status === 'running') cls = 'cur';
+    if (j.status === 'awaiting_review' && i <= STAGES.indexOf('metadata')) cls = 'done';
+    if (j.status === 'upload_failed_quota' && i < STAGES.indexOf('upload')) cls = 'done';
+    return `<span class="stg ${cls}">${s}</span>`;
+  }).join('');
+
+  const editable = (label, val, key, type='textarea') => review
+    ? `<label class="f">${label}</label><textarea id="ed-${key}" ${type==='input'?'style="min-height:0"':''}>${esc(val||'')}</textarea>`
+    : `<label class="f">${label}</label><div class="mono small" style="white-space:pre-wrap;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:.55rem .7rem;max-height:220px;overflow:auto">${esc(val||'—')}</div>`;
+
+  v.innerHTML = `
+    <div class="row" style="margin-bottom:.8rem">
+      <a href="#/jobs" class="small">← Jobs</a>
+      <div class="spacer"></div>
+      ${review ? `<button class="btn good" data-act="approve" data-id="${esc(j.id)}">✔ Approve & upload</button>
+                  <button class="btn danger" data-act="reject" data-id="${esc(j.id)}">✖ Reject</button>` : ''}
+      ${['failed','cancelled','upload_failed_quota'].includes(j.status) ? `<button class="btn" data-act="retry" data-id="${esc(j.id)}">↻ Retry</button>` : ''}
+      ${['queued','running','awaiting_review'].includes(j.status) ? `<button class="btn danger" data-act="cancel" data-id="${esc(j.id)}">Cancel</button>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <h2 style="margin:0">${esc(j.title || j.file_name)}</h2>
+        <div class="spacer"></div>${chip(j.status)}
+      </div>
+      <div class="stages">${stagesHtml}</div>
+      <div class="row">${progressBar(j.progress)} <span class="stage">${esc(j.stage||'')} ${j.message?'· '+esc(j.message):''}</span></div>
+      ${j.error ? `<div class="errbox">⚠ ${esc(j.error)}</div>` : ''}
+      <div class="meta mt">
+        <div><b>Job id</b><span class="mono">${esc(j.id)}</span></div>
+        <div><b>Source file</b>${esc(j.file_name)}</div>
+        <div><b>Created</b>${fmtTime(j.created_at)}</div>
+        <div><b>Started</b>${fmtTime(j.started_at)}</div>
+        <div><b>Finished</b>${fmtTime(j.finished_at)}</div>
+        <div><b>Attempt</b>${j.attempt}</div>
+        <div><b>Actions run</b>${j.github_run_url?`<a href="${esc(j.github_run_url)}" target="_blank" rel="noopener">view</a>`:'—'}</div>
+        <div><b>YouTube</b>${j.youtube_url?`<a href="${esc(j.youtube_url)}" target="_blank" rel="noopener">watch</a>`:'—'}</div>
+        <div><b>Drive recap</b>${j.drive_recap_url?`<a href="${esc(j.drive_recap_url)}" target="_blank" rel="noopener">open</a>`:'—'}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Generated content ${review?'<span class="small" style="color:var(--warn)">— editing enabled (review mode)</span>':''}</h2>
+      ${editable('Title (<70 chars recommended)', j.title, 'title', 'input')}
+      <div class="grid2">
+        <div>${editable('Description', j.description, 'description')}</div>
+        <div>
+          <label class="f">Tags (comma-separated)</label>
+          ${review ? `<textarea id="ed-tags" style="min-height:110px">${esc((j.tags||[]).join(', '))}</textarea>`
+                   : `<div class="mono small" style="background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:.55rem .7rem">${esc((j.tags||[]).join(', ')||'—')}</div>`}
+        </div>
+      </div>
+      ${review ? `<div class="row mt"><button class="btn primary" id="save-edits">Save edits</button>
+        <span class="small muted">Approve uploads the edited metadata with the video.</span></div>` : ''}
+      ${j.error && j.status==='upload_failed_quota' ? `<div class="errbox">⚠ YouTube daily upload quota hit. The scheduler will retry this upload automatically on its next run (or press Retry).</div>`:''}
+    </div>
+
+    <div class="card">
+      <h2>Recap script <span class="small muted">— ${sections.length} sections, ${esc(script.word_count||'?')} words</span></h2>
+      ${sections.length === 0 ? '<p class="muted">Not generated yet.</p>' : sections.map((s,i)=>`
+        <div class="section-ed">
+          <div class="hd"><span>Section ${i+1} ${s.label? '· '+esc(s.label):''}</span>
+            <span>movie ${mmss(s.movie_start)} → ${mmss(s.movie_end)}</span></div>
+          ${review ? `<textarea data-sec="${i}">${esc(s.text)}</textarea>`
+                   : `<div style="background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:.6rem .75rem;font-size:.9rem">${esc(s.text)}</div>`}
+        </div>`).join('')}
+    </div>`;
+
+  bindJobActions(v);
+  const save = $('#save-edits');
+  if (save) save.onclick = async () => {
+    save.disabled = true;
+    try {
+      const tags = $('#ed-tags').value.split(',').map(t=>t.trim()).filter(Boolean);
+      const secs = sections.slice();
+      v.querySelectorAll('[data-sec]').forEach(ta => { secs[Number(ta.dataset.sec)].text = ta.value; });
+      await api(`/api/jobs/${j.id}`, {method:'PUT', body:{
+        title: $('#ed-title').value, description: $('#ed-description').value,
+        tags, script: {...script, sections: secs},
+      }});
+      toast('Saved'); render();
+    } catch(err){ toast(err.message, true); save.disabled = false; }
+  };
+  autoRefresh(['queued','running'].includes(j.status));
+}
+
+/* ── settings ── */
+function switchRow(key, label, hint, checked){
+  return `<label class="switch"><input type="checkbox" data-set="${key}" ${checked?'checked':''}>
+    <span class="track"></span><span>${label}${hint?`<br><span class="small muted">${hint}</span>`:''}</span></label>`;
+}
+
+async function viewSettings(){
+  const sd = await api('/api/settings');
+  SETTINGS = sd;
+  const s = sd.settings;
+  const v = $('#view');
+  v.innerHTML = `
+    <h2 style="font-size:1.15rem">Settings</h2>
+
+    <div class="card">
+      <h2>Google connection</h2>
+      <p class="small muted">OAuth runs entirely on this website — no local scripts. Scopes: Drive read-only, Drive file creation (review-mode uploads), YouTube upload. The refresh token is stored AES-256-GCM encrypted in D1.</p>
+      <div class="row">
+        ${sd.google.connected
+          ? `<span class="chip completed">connected</span><button class="btn danger" id="g-disc">Disconnect</button>`
+          : `<a class="btn primary" href="/api/google/auth">🔑 Connect Google</a>`}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Google Drive</h2>
+      <div class="grid2">
+        <div>
+          <label class="f">Source folder URL or ID <span class="muted">(videos to recap)</span></label>
+          <div class="row"><input type="text" id="set-drive_folder_id" value="${esc(s.drive_folder_id)}" placeholder="https://drive.google.com/drive/folders/…">
+            <button class="btn" id="validate-folder">Validate</button></div>
+          <div class="hint" id="folder-msg">${s.drive_folder_id? 'Current id: <span class="mono">'+esc(s.drive_folder_id)+'</span>':''}</div>
+        </div>
+        <div>
+          <label class="f">Review-mode “Recaps” folder <span class="muted">(optional)</span></label>
+          <input type="text" id="set-recap_folder_id" value="${esc(s.recap_folder_id)}" placeholder="empty = app-created “AutoRecaps” folder">
+          <div class="hint">Where finished videos wait for approval when review mode is on.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Recap format</h2>
+      <div class="grid2">
+        <div>
+          <label class="f">Recap length (% of original runtime)</label>
+          <input type="number" id="set-recap_percent" min="5" max="60" value="${esc(s.recap_percent)}">
+          <div class="hint">Default 20 %. Target words ≈ minutes × 140 (calm pace).</div>
+        </div>
+        <div>
+          <label class="f">Narration language</label>
+          <select id="set-language">${sd.languages.map(l=>`<option value="${l.id}" ${l.id===s.language?'selected':''}>${l.label}</option>`).join('')}</select>
+        </div>
+        <div>
+          <label class="f">Voice <span class="muted">(Kyutai Pocket TTS)</span></label>
+          <select id="set-voice">${sd.voices.map(vo=>`<option value="${vo.id}" ${vo.id===s.voice?'selected':''}>${vo.label} — ${vo.note}</option>`).join('')}</select>
+          <div class="hint">Audition voices at kyutai.org/pocket-tts. Default “cosette” matches Kyutai’s own calm mood voice.</div>
+        </div>
+        <div>
+          <label class="f">Speaking speed — <span id="speed-val">${esc(s.speed)}×</span> <span class="muted">(slower = calmer)</span></label>
+          <input type="range" id="set-speed" min="0.75" max="1.25" step="0.05" value="${esc(s.speed)}" style="width:100%">
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>YouTube</h2>
+      <div class="grid2">
+        <div>
+          <label class="f">Privacy</label>
+          <select id="set-privacy">
+            <option value="private" ${s.privacy==='private'?'selected':''}>private (default — recommended)</option>
+            <option value="unlisted" ${s.privacy==='unlisted'?'selected':''}>unlisted</option>
+            <option value="public" ${s.privacy==='public'?'selected':''}>public</option>
+          </select>
+          <div class="hint">Unaudited API projects may be forced to private by YouTube; request an audit to unlock public uploads (see README).</div>
+        </div>
+        <div>
+          <label class="f">LLM model (Gemini free tier)</label>
+          <select id="set-llm_model">${sd.llm_models.map(m=>`<option value="${m.id}" ${m.id===s.llm_model?'selected':''}>${m.label}</option>`).join('')}</select>
+        </div>
+      </div>
+      ${switchRow('review_mode','Review before upload','Pipeline stops at “awaiting review”, saves the video to Drive; Approve triggers the upload run.', s.review_mode==='1')}
+      ${switchRow('subtitles','Burn narration subtitles','Off by default. Burning requires re-encoding (slower).', s.subtitles==='1')}
+      ${switchRow('duck_original','Keep original audio at 8 %','Off = original audio stripped from recap clips.', s.duck_original==='1')}
+      ${switchRow('background_music','Soft background music','Only if pipeline/assets/bgm.mp3 exists in the repo (royalty-free, your file).', s.background_music==='1')}
+    </div>
+
+    <div class="card">
+      <h2>Scheduler</h2>
+      <div class="row">
+        <div class="mono">${esc(sd.schedule.cron)}</div><span class="muted">=</span><b>${esc(sd.schedule.display)}</b>
+        <span class="small muted">(set in wrangler.toml — redeploy after editing)</span>
+      </div>
+      ${switchRow('enabled','Daily schedule enabled','When off, only “Run now” starts jobs.', s.enabled==='1')}
+      ${switchRow('process_queue','Process the whole queue back-to-back','When on, finishing a job immediately starts the next queued file instead of waiting for the next daily run.', s.process_queue==='1')}
+      <label class="f">Split mode (long jobs)</label>
+      <select id="set-split_mode">
+        <option value="auto" ${s.split_mode==='auto'?'selected':''}>auto — chain extra Actions runs if analysis took &gt; 45 min</option>
+        <option value="off" ${s.split_mode==='off'?'selected':''}>off — always one run</option>
+        <option value="always" ${s.split_mode==='always'?'selected':''}>always — chain at every boundary</option>
+      </select>
+      <div class="hint">GitHub Actions has a 6-hour limit; chaining splits analysis → TTS → render across runs.</div>
+      <div class="hint">Uploads today (UTC): <b>${sd.uploads_today}/${sd.quota}</b> — scheduler never starts work that would exceed the daily quota.</div>
+    </div>
+
+    <div class="row"><button class="btn primary" id="save-settings">Save settings</button><span id="save-msg" class="small muted"></span></div>`;
+
+  const speed = $('#set-speed');
+  speed.oninput = () => $('#speed-val').textContent = speed.value + '×';
+
+  $('#validate-folder').onclick = async () => {
+    const msg = $('#folder-msg');
+    msg.textContent = 'Validating…';
+    try {
+      const r = await api(`/api/drive/validate?folder=${encodeURIComponent($('#set-drive_folder_id').value)}`);
+      msg.innerHTML = r.ok ? `✅ <b>${esc(r.name)}</b> <span class="mono">${esc(r.id)}</span>` : `❌ ${esc(r.error)}`;
+    } catch(err){ msg.textContent = '❌ ' + err.message; }
+  };
+
+  $('#save-settings').onclick = async () => {
+    const patch = {};
+    patch.drive_folder_id = $('#set-drive_folder_id').value.trim();
+    patch.recap_folder_id = $('#set-recap_folder_id').value.trim();
+    patch.recap_percent = $('#set-recap_percent').value;
+    patch.language = $('#set-language').value;
+    patch.voice = $('#set-voice').value;
+    patch.speed = $('#set-speed').value;
+    patch.privacy = $('#set-privacy').value;
+    patch.llm_model = $('#set-llm_model').value;
+    patch.split_mode = $('#set-split_mode').value;
+    document.querySelectorAll('[data-set]').forEach(el => { patch[el.dataset.set] = el.checked ? '1' : '0'; });
+    const b = $('#save-settings'); b.disabled = true;
+    try {
+      SETTINGS = await api('/api/settings', {method:'PUT', body:{settings:patch}});
+      toast('Settings saved'); render();
+    } catch(err){ toast(err.message, true); b.disabled = false; }
+  };
+
+  const disc = $('#g-disc');
+  if (disc) disc.onclick = async () => {
+    if (!confirm('Disconnect Google? Jobs cannot run until you reconnect.')) return;
+    await api('/api/google/disconnect', {method:'POST'});
+    toast('Disconnected'); render();
+  };
+}
+
+/* ───────────────────────── router ───────────────────────── */
+async function render(isSilent=false){
+  const hash = location.hash || '#/jobs';
+  try {
+    if (hash.startsWith('#/job/')) { await viewJob(hash.slice(6)); }
+    else if (hash.startsWith('#/settings')) { await viewSettings(); }
+    else { await viewJobs(); }
+    $('#nav-jobs').className = hash.startsWith('#/settings') ? '' : 'active';
+    $('#nav-settings').className = hash.startsWith('#/settings') ? 'active' : '';
+  } catch(err){
+    if (err.message === 'unauthorized') return;
+    if (!isSilent) { $('#view').innerHTML = `<div class="errbox">⚠ ${esc(err.message)}</div>`; }
+    else toast(err.message, true);
+  }
+}
+
+async function boot(){
+  // deep-link feedback from the OAuth redirect
+  const p = new URLSearchParams(location.search);
+  if (p.get('google') === 'connected') toast('✅ Google connected');
+  if (p.get('google_error')) toast('Google OAuth error: ' + p.get('google_error'), true);
+  if (p.get('google') || p.get('google_error')) history.replaceState({}, '', location.pathname);
+
+  try {
+    ME = await api('/api/me');
+    $('#google-state').innerHTML = `<span class="gdot ${ME.google.connected?'on':''}"></span>${ME.google.connected?'Google ✓':'Google ✗'}`;
+    $('#quota-state').textContent = `uploads ${ME.uploads_today}/${ME.quota}`;
+    showApp();
+    await render();
+  } catch(err){
+    if (err.message === 'unauthorized') showLogin();
+    else { showLogin(); }
+  }
+}
+
+$('#login-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const errBox = $('#login-err');
+  errBox.style.display = 'none';
+  try {
+    await api('/api/login', {method:'POST', body:{password: $('#pw').value}});
+    $('#pw').value = '';
+    await boot();
+  } catch(err){
+    errBox.textContent = err.message === 'unauthorized' ? 'Invalid password' : err.message;
+    errBox.style.display = 'block';
+  }
+};
+
+$('#logout-btn').onclick = async () => { await api('/api/logout', {method:'POST'}); location.hash = ''; showLogin(); };
+
+window.addEventListener('hashchange', () => render());
+boot();
+</script>
+</body>
+</html>

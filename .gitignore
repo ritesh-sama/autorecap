@@ -1,0 +1,34 @@
+# Node / Wrangler
+node_modules/
+.wrangler/
+dist/
+*.local
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Pipeline runtime artifacts (never commit source videos, audio, frames)
+work/
+pipeline/work/
+*.wav
+*.mp4
+!docs/**/*.mp4
+
+# Secrets — never commit these
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+.dev.vars
+
+# tool caches
+.npm/
+.wrangler/
+autorecap.zip

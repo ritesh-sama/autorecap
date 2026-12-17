@@ -1,0 +1,7 @@
+ADMIN_PASSWORD=testpass123
+SESSION_SECRET=devsessionsecret0123456789abcdef
+TOKEN_ENCRYPTION_KEY=ZGV2LXRva2VuLWVuY3J5cHRpb24ta2V5LTMyYg==
+PIPELINE_SECRET=devpipeline secret
+GOOGLE_CLIENT_ID=dev-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=dev-secret
+GH_ACTIONS_TOKEN=dev-gh-token

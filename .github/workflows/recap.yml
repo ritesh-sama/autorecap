@@ -1,0 +1,113 @@
+# AutoRecap pipeline — dispatched by the Cloudflare Worker (workflow_dispatch).
+#
+# Inputs:
+#   file_id  Google Drive file id of the source video
+#   job_id   AutoRecap job row id (status callbacks target it)
+#   stage    '' (full run) | download | tts | visuals | upload (resume points)
+#
+# Repository configuration (Settings → Secrets and variables → Actions):
+#   Variables: WORKER_URL   https://autorecap-api.<sub>.workers.dev
+#              LLM_PROVIDER  gemini (default) | ollama   [optional]
+#              OLLAMA_URL / OLLAMA_MODEL                  [optional]
+#   Secrets:   PIPELINE_SECRET  must equal `wrangler secret put PIPELINE_SECRET`
+#              GEMINI_API_KEY   Google AI Studio key (free tier)
+#
+# Free-tier limits respected here: CPU-only, 6-hour job cap (timeout-minutes 350
+# + split mode), ~14 GB disk (pip/HF caches cached, intermediates deleted by the
+# pipeline), ONE run at a time (concurrency group).
+
+name: Recap pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: "Google Drive file id of the source video"
+        required: true
+        type: string
+      job_id:
+        description: "AutoRecap job id"
+        required: true
+        type: string
+      stage:
+        description: "Resume point (empty = full run from download)"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: recap-pipeline          # never two pipeline runs at once
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350          # stay under GitHub's 6-hour hard limit
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Install ffmpeg + OpenCV runtime libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libgl1 libglib2.0-0
+
+      - name: Cache Hugging Face models (whisper small + Pocket TTS weights)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ runner.os }}-${{ hashFiles('pipeline/requirements.txt') }}
+          restore-keys: |
+            hf-${{ runner.os }}-
+
+      - name: Install Python dependencies (CPU-only torch index)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pipeline/requirements.txt \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+
+      - name: Run pipeline
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          OLLAMA_URL: ${{ vars.OLLAMA_URL }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+          JOB_ID: ${{ inputs.job_id }}
+          FILE_ID: ${{ inputs.file_id }}
+          STAGE: ${{ inputs.stage }}
+          WORK_DIR: ${{ runner.temp }}/autorecap
+        run: python pipeline/pipeline.py
+
+      # Report a terminal failure even if the process died without doing so
+      # (install crash, OOM-killer, timeout). No-ops when already reported.
+      - name: Report failure to AutoRecap
+        if: always() && failure()
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
+          JOB_ID: ${{ inputs.job_id }}
+          WORK_DIR: ${{ runner.temp }}/autorecap
+        run: python pipeline/report_failure.py
+
+      # Small debug artifacts only (free-tier artifact storage is ~500 MB;
+      # the recap video itself travels via Drive in review mode / YouTube otherwise).
+      - name: Upload script + metadata artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recap-${{ inputs.job_id }}
+          path: |
+            ${{ runner.temp }}/autorecap/job_${{ inputs.job_id }}/out/script.json
+            ${{ runner.temp }}/autorecap/job_${{ inputs.job_id }}/out/metadata.json
+            ${{ runner.temp }}/autorecap/job_${{ inputs.job_id }}/out/thumbnail.jpg
+          if-no-files-found: ignore
+          retention-days: 3

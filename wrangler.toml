@@ -1,0 +1,45 @@
+# AutoRecap — API + Scheduler Worker (Cloudflare Workers free tier)
+#
+# Deploy:  npx wrangler d1 create autorecap        (copy database_id below)
+#          npx wrangler d1 migrations apply autorecap --remote
+#          npx wrangler deploy
+#
+# Secrets (never commit these — set them with `npx wrangler secret put NAME`):
+#   ADMIN_PASSWORD        single-admin dashboard password
+#   SESSION_SECRET        HMAC key for signed session cookies   (openssl rand -hex 32)
+#   TOKEN_ENCRYPTION_KEY  AES-256-GCM key for OAuth tokens     (openssl rand -base64 32)
+#   PIPELINE_SECRET       shared secret the GitHub Actions pipeline sends in
+#                         the X-Pipeline-Secret header          (openssl rand -hex 32)
+#   GOOGLE_CLIENT_ID      Google OAuth 2.0 web client (Cloud Console)
+#   GOOGLE_CLIENT_SECRET  Google OAuth 2.0 web client secret
+#   GH_ACTIONS_TOKEN      GitHub fine-grained PAT, Actions: read/write on the repo
+name = "autorecap-api"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCHEDULE — the daily pickup runs at 02:00 UTC by default.
+# To change the time, edit BOTH places so they stay in sync:
+#   1) the cron string below  →  standard 5-field cron, UTC  (minute hour * * *)
+#      e.g. "30 3 * * *" = 03:30 UTC daily
+#   2) SCHEDULE_DISPLAY       →  the human-readable label shown in the dashboard
+# The dashboard reads CRON_EXPR/SCHEDULE_DISPLAY from [vars]; the actual trigger
+# comes from the `crons` list. Wrangler redeploys the trigger on `wrangler deploy`.
+# ─────────────────────────────────────────────────────────────────────────────
+[triggers]
+crons = ["0 2 * * *"]
+[vars]
+GITHUB_OWNER = "YOUR_GITHUB_USER"
+GITHUB_REPO = "autorecap"
+GITHUB_WORKFLOW = "recap.yml"   # workflow file under .github/workflows/
+CRON_EXPR = "0 2 * * *"
+SCHEDULE_DISPLAY = "02:00 UTC daily"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "autorecap"
+database_id = "REPLACE_WITH_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Cloudflare Workers free tier: 100k requests/day, 1000 Cron Triggers/day —
+# one short cron tick per day is far below both.

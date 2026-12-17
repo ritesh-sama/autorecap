@@ -1,0 +1,21 @@
+# AutoRecap dashboard — Cloudflare Pages project (static site + /api proxy).
+#
+# Deploy (from this directory):
+#   npx wrangler pages project create autorecap-dashboard
+#   npx wrangler pages deploy            # uses pages_build_output_dir below
+#
+# Point API_BASE_URL at the deployed API Worker URL from ../wrangler.toml,
+# e.g. https://autorecap-api.<your-subdomain>.workers.dev
+#
+# OPTIONAL (lower latency, no public worker route needed): replace the
+# API_BASE_URL var with a service binding — the proxy function checks for
+# `env.API` first:
+#   [[services]]
+#   binding = "API"
+#   service = "autorecap-api"
+name = "autorecap-dashboard"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "public"
+
+[vars]
+API_BASE_URL = "https://autorecap-api.YOUR_SUBDOMAIN.workers.dev"

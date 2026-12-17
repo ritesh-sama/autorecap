@@ -1,0 +1,14 @@
+# AutoRecap pipeline dependencies (GitHub Actions, Python 3.11, CPU only).
+# The workflow installs with:
+#   pip install -r pipeline/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+# (CPU-only torch index — avoids pulling ~3 GB of CUDA wheels.)
+requests>=2.31,<3
+numpy>=1.26
+Pillow>=10.4
+# Transcription (CPU int8)
+faster-whisper>=1.1
+# Scene detection — headless OpenCV (no libGL needed)
+scenedetect>=0.6.3
+opencv-python-headless>=4.9
+# TTS — Kyutai Pocket TTS (CPU-friendly; see pipeline/tts.py)
+pocket-tts

@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoRecap → GitHub uploader</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1rem; background: #0d1117; color: #e6edf3;
+    font: 15px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex; justify-content: center;
+  }
+  .card { width: 100%; max-width: 640px; }
+  h1 { font-size: 1.35rem; margin: 0 0 .35rem; }
+  .sub { color: #9198a1; margin: 0 0 1.4rem; font-size: .92rem; }
+  label { display: block; font-weight: 600; font-size: .85rem; margin: 1.1rem 0 .3rem; color: #c9d1d9; }
+  .hint { color: #9198a1; font-weight: 400; font-size: .8rem; margin: .25rem 0 0; }
+  .hint a { color: #58a6ff; }
+  input[type=text], input[type=password] {
+    width: 100%; padding: .6rem .7rem; border-radius: 8px; border: 1px solid #30363d;
+    background: #161b22; color: #e6edf3; font-size: .95rem;
+  }
+  input:focus { outline: none; border-color: #58a6ff; }
+  .row { display: flex; gap: .7rem; }
+  .row > div { flex: 1; }
+  .radios { display: flex; gap: 1.2rem; margin-top: .35rem; }
+  .radios label { margin: 0; font-weight: 400; display: flex; gap: .4rem; align-items: center; cursor: pointer; }
+  button {
+    margin-top: 1.3rem; width: 100%; padding: .75rem 1rem; border: 0; border-radius: 8px;
+    background: #238636; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { background: #2ea043; }
+  button:disabled { background: #21262d; color: #484f58; cursor: not-allowed; }
+  #log {
+    margin-top: 1.2rem; padding: .9rem 1rem; background: #161b22; border: 1px solid #30363d;
+    border-radius: 8px; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow-y: auto; display: none;
+  }
+  .ok { color: #3fb950; } .err { color: #f85149; } .dim { color: #9198a1; }
+  a { color: #58a6ff; }
+  .done { display: none; margin-top: 1rem; padding: .9rem 1rem; border-radius: 8px;
+    background: #0f2e1d; border: 1px solid #238636; font-size: .95rem; }
+  .warn { display: none; margin-top: 1rem; padding: .85rem 1rem; border-radius: 8px;
+    background: #3d2e00; border: 1px solid #d29922; color: #e3b341; font-size: .9rem; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>AutoRecap → GitHub uploader</h1>
+  <p class="sub">Creates your GitHub repository and uploads every project file from
+  <code>autorecap.zip</code> — including the hidden <code>.github/</code> workflow that
+  GitHub's drag&amp;drop page refuses. Runs entirely in this browser tab; your token is
+  only sent to <code>api.github.com</code> and never stored.</p>
+
+  <div class="warn" id="previewWarn">⚠️ You are viewing this inside a preview pane, which has no
+  internet access. Use the viewer's <b>Download</b> button to save this file to your computer, then
+  double-click the downloaded file to open it in your browser.</div>
+
+  <label for="pat">1 · GitHub personal access token</label>
+  <input type="password" id="pat" autocomplete="off" spellcheck="false"
+         placeholder="ghp_… or github_pat_…">
+  <p class="hint">Create one at github.com → Settings → Developer settings →
+    Personal access tokens → <b>Tokens (classic)</b> → Generate new token (classic) →
+    tick the <b>repo</b> scope → Generate. <a href="https://github.com/settings/tokens/new" target="_blank" rel="noopener">Open token page ↗</a></p>
+
+  <div class="row">
+    <div>
+      <label for="repo">2 · Repository name</label>
+      <input type="text" id="repo" value="autorecap" spellcheck="false">
+    </div>
+    <div>
+      <label>3 · Visibility</label>
+      <div class="radios" style="margin-top:.55rem">
+        <label><input type="radio" name="vis" value="public" checked> Public</label>
+        <label><input type="radio" name="vis" value="private"> Private</label>
+      </div>
+      <p class="hint">Public = free unlimited GitHub Actions minutes.</p>
+    </div>
+  </div>
+
+  <label for="zip">4 · autorecap.zip</label>
+  <input type="file" id="zip" accept=".zip,application/zip">
+
+  <button id="go" disabled>Create repository &amp; upload all files</button>
+  <div id="log"></div>
+  <div class="done" id="done"></div>
+</div>
+
+<script>
+//==CORE-START==
+/* Pure helpers — no DOM access (unit-tested under node). */
+
+function findEOCD(u8) {
+  for (let i = u8.length - 22; i >= 0 && i >= u8.length - 22 - 65536; i--) {
+    if (u8[i] === 0x50 && u8[i+1] === 0x4b && u8[i+2] === 0x05 && u8[i+3] === 0x06) return i;
+  }
+  throw new Error("not a zip (EOCD not found)");
+}
+
+async function inflateRaw(bytes) {
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function parseZip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  const e = findEOCD(u8);
+  const count = dv.getUint16(e + 10, true);
+  let off = dv.getUint32(e + 16, true);
+  const files = [];
+  const dec = new TextDecoder('utf-8');
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) throw new Error("bad central directory entry " + n);
+    const method   = dv.getUint16(off + 10, true);
+    const compSize = dv.getUint32(off + 20, true);
+    const nameLen  = dv.getUint16(off + 28, true);
+    const extraLen = dv.getUint16(off + 30, true);
+    const cmtLen   = dv.getUint16(off + 32, true);
+    const lho      = dv.getUint32(off + 42, true);
+    const name     = dec.decode(u8.subarray(off + 46, off + 46 + nameLen));
+    off += 46 + nameLen + extraLen + cmtLen;
+    if (name.endsWith('/')) continue;                    // directory entry
+    if (dv.getUint32(lho, true) !== 0x04034b50) throw new Error("bad local header for " + name);
+    const lNameLen  = dv.getUint16(lho + 26, true);
+    const lExtraLen = dv.getUint16(lho + 28, true);
+    const start = lho + 30 + lNameLen + lExtraLen;
+    const raw = u8.subarray(start, start + compSize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) data = await inflateRaw(raw);
+    else throw new Error("unsupported compression method " + method + " for " + name);
+    files.push({ path: name, data });
+  }
+  return files;
+}
+
+function decodeUtf8(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { return null; }                                  // null ⇒ binary file
+}
+
+function bytesToB64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function gh(token, method, path, body) {
+  const res = await fetch('https://api.github.com' + path, {
+    method,
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json',
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch {}
+  if (!res.ok) {
+    const msg = data && (data.message + (data.errors ? ' — ' + JSON.stringify(data.errors) : ''));
+    const err = new Error('GitHub API ' + method + ' ' + path + ' → ' + res.status + (msg ? ': ' + msg : ''));
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/*
+ * Upload flow:
+ *  1. create the repo (or adopt an existing one)
+ *  2. build one git tree with every file (inline content for text, blobs for binary)
+ *  3. commit; create the branch if the repo is empty, otherwise advance it
+ */
+async function uploadToGitHub(token, repoName, isPrivate, files, log) {
+  const user = await gh(token, 'GET', '/user');
+  log('✓ authenticated as @' + user.login);
+
+  let repo, empty = false;
+  try {
+    repo = await gh(token, 'POST', '/user/repos', {
+      name: repoName, private: isPrivate,
+      description: 'AutoRecap — fully automated movie/series recap pipeline',
+    });
+    log('✓ created github.com/' + repo.full_name + (isPrivate ? ' (private)' : ' (public)'));
+  } catch (e) {
+    if (e.status !== 422) throw e;
+    repo = await gh(token, 'GET', '/repos/' + user.login + '/' + repoName);
+    log('✓ repository github.com/' + repo.full_name + ' already exists — uploading on top of it');
+  }
+
+  const branch = repo.default_branch || 'main';
+  let baseTree = null, parents = [];
+  try {
+    const ref = await gh(token, 'GET', '/repos/' + repo.full_name + '/git/ref/heads/' + encodeURIComponent(branch));
+    const commit = await gh(token, 'GET', '/repos/' + repo.full_name + '/git/commits/' + ref.object.sha);
+    baseTree = commit.tree.sha;
+    parents = [ref.object.sha];
+    log('✓ existing branch "' + branch + '" — new commit will sit on top');
+  } catch (e) {
+    // 409 = "Git Repository is empty." (documented); 404 = branch ref missing.
+    if (e.status !== 404 && e.status !== 409) throw e;
+    empty = true;
+    log('✓ repository has no commits yet — seeding the first one');
+  }
+
+  if (empty) {
+    // GitHub's Git Data API (blobs/trees/commits/refs) answers 409 on a repo with
+    // zero commits. The documented bootstrap is PUT /contents: one call creates
+    // the branch and the first commit. Seed it with the project README, then the
+    // normal bulk upload runs on top of it.
+    const seedFile = files.find((f) => f.path === 'README.md') || files[0];
+    const seedPath = '/repos/' + repo.full_name + '/contents/' + seedFile.path;
+    const body = {
+      message: 'Initialize AutoRecap repository',
+      content: bytesToB64(seedFile.data),
+      branch,
+    };
+    let seed = null, lastErr = null;
+    for (let i = 0; i < 3 && !seed; i++) {
+      try {
+        seed = await gh(token, 'PUT', seedPath, i === 0 ? body : { message: body.message, content: body.content });
+      } catch (e) {
+        lastErr = e;
+        if (e.status === 409 && i < 2) {                  // repo still being created → wait, retry
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        if ((e.status === 422 || e.status === 404) && i === 0) continue;  // branch arg rejected → retry without
+        throw e;
+      }
+    }
+    if (!seed) throw lastErr || new Error('seeding the first commit failed');
+    parents = [seed.commit.sha];
+    empty = false;
+    log('✓ first commit created via the Contents API — continuing with ' + files.length + ' files');
+  }
+
+  const tree = [];
+  let blobs = 0;
+  for (const f of files) {
+    const text = decodeUtf8(f.data);
+    if (text !== null) {
+      tree.push({ path: f.path, mode: '100644', type: 'blob', content: text });
+    } else {
+      const blob = await gh(token, 'POST', '/repos/' + repo.full_name + '/git/blobs', {
+        content: bytesToB64(f.data), encoding: 'base64',
+      });
+      tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+      blobs++;
+    }
+  }
+  log('✓ staged ' + tree.length + ' files (' + blobs + ' binary, ' + (tree.length - blobs) + ' text)');
+
+  const treeRes = await gh(token, 'POST', '/repos/' + repo.full_name + '/git/trees',
+    baseTree ? { base_tree: baseTree, tree } : { tree });
+  log('✓ git tree ' + treeRes.sha.slice(0, 7));
+
+  const commit = await gh(token, 'POST', '/repos/' + repo.full_name + '/git/commits', {
+    message: 'AutoRecap initial upload (from autorecap.zip)',
+    tree: treeRes.sha, parents,
+  });
+  log('✓ commit ' + commit.sha.slice(0, 7));
+
+  await gh(token, 'PATCH', '/repos/' + repo.full_name + '/git/refs/heads/' + encodeURIComponent(branch), {
+    sha: commit.sha,
+  });
+  log('✓ branch "' + branch + '" updated');
+  return 'https://github.com/' + repo.full_name;
+}
+//==CORE-END==
+
+/* ---------- UI ---------- */
+const $ = (id) => document.getElementById(id);
+const logBox = $('log');
+let busy = false;
+
+function log(line, cls) {
+  logBox.style.display = 'block';
+  const span = document.createElement('span');
+  if (cls) span.className = cls;
+  span.textContent = line + '\n';
+  logBox.appendChild(span);
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+const PREVIEW = location.protocol !== 'file:';
+
+function refresh() {
+  $('go').disabled = PREVIEW || busy || !$('pat').value.trim() || !$('zip').files.length;
+}
+if (PREVIEW) $('previewWarn').style.display = 'block';
+$('pat').addEventListener('input', refresh);
+$('zip').addEventListener('change', refresh);
+
+$('go').addEventListener('click', async () => {
+  if (busy) return;
+  busy = true; refresh();
+  $('go').textContent = 'Working…';
+  logBox.innerHTML = ''; $('done').style.display = 'none';
+  try {
+    const buf = await $('zip').files[0].arrayBuffer();
+    log('reading ' + $('zip').files[0].name + ' (' + buf.byteLength + ' bytes) …', 'dim');
+    const files = await parseZip(buf);
+    if (files.length < 10) throw new Error('zip looks empty (' + files.length + ' files)');
+    log('✓ found ' + files.length + ' files in zip');
+    const name = $('repo').value.trim() || 'autorecap';
+    const isPrivate = document.querySelector('input[name=vis]:checked').value === 'private';
+    const url = await uploadToGitHub($('pat').value.trim(), name, isPrivate, files, log);
+    const done = $('done');
+    done.innerHTML = '<b class="ok">✓ Done!</b> Your code is on GitHub:<br>' +
+      '<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a><br>' +
+      '<span style="color:#9198a1">Next: open <b>DEPLOY_BROWSER.md</b> in the repo and continue with step B.</span>';
+    done.style.display = 'block';
+    log('✓ all files uploaded', 'ok');
+  } catch (e) {
+    log('✗ ' + (e && e.message ? e.message : e), 'err');
+    const s = e && e.status;
+    if (s === 401 || s === 403) log('Token problem: create a fresh classic token with the repo scope (step B) and paste it again.', 'dim');
+    else if (s === 422) log('Repository problem: that name may be taken — change field 2 (e.g. autorecap-2) and click the button again.', 'dim');
+    else log('Safe to retry: fix the issue above and click the button again — already-uploaded files are simply replaced.', 'dim');
+  } finally {
+    busy = false;
+    $('go').textContent = 'Create repository & upload all files';
+    refresh();
+  }
+});
+</script>
+</body>
+</html>
