@@ -29,7 +29,7 @@ compatibility_date = "2026-01-01"
 [triggers]
 crons = ["0 2 * * *"]
 [vars]
-GITHUB_OWNER = "YOUR_GITHUB_USER"
+GITHUB_OWNER = "ritesh-sama"
 GITHUB_REPO = "autorecap"
 GITHUB_WORKFLOW = "recap.yml"   # workflow file under .github/workflows/
 CRON_EXPR = "0 2 * * *"
@@ -38,7 +38,7 @@ SCHEDULE_DISPLAY = "02:00 UTC daily"
 [[d1_databases]]
 binding = "DB"
 database_name = "autorecap"
-database_id = "REPLACE_WITH_DATABASE_ID"
+database_id = "18ca9028-c2b5-4b99-99ac-5479c96600a9"
 migrations_dir = "migrations"
 
 # Cloudflare Workers free tier: 100k requests/day, 1000 Cron Triggers/day —
