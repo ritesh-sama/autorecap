@@ -11,6 +11,7 @@ function apiBase(env: Env): string {
 
 function headers(env: Env): Record<string, string> {
   return {
+    'User-Agent': 'AutoRecap-Worker',
     authorization: `Bearer ${env.GH_ACTIONS_TOKEN}`,
     accept: 'application/vnd.github+json',
     'x-github-api-version': '2022-11-28',
@@ -29,6 +30,7 @@ export interface DispatchInputs {
  * so the scheduler can mark the job failed instead of leaving it queued forever.
  */
 export async function dispatchWorkflow(env: Env, inputs: DispatchInputs): Promise<void> {
+  if (!env.GH_ACTIONS_TOKEN) throw new Error('Set GH_ACTIONS_TOKEN in Cloudflare Worker secrets before starting a job.');
   const workflow = env.GITHUB_WORKFLOW || 'recap.yml';
   const url = `${apiBase(env)}/actions/workflows/${workflow}/dispatches`;
   const payload = {
