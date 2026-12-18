@@ -39,11 +39,12 @@ class Drive:
         return {"authorization": f"Bearer {self.token}"}
 
     def _request(self, method: str, url: str, **kw) -> requests.Response:
-        res = requests.request(method, url, headers=self._headers(), timeout=300, **kw)
+        headers = kw.pop("headers", {})
+        res = requests.request(method, url, headers={**headers, **self._headers()}, timeout=300, **kw)
         if res.status_code == 401:
             # Token expired mid-run → fetch a fresh one and retry once.
             self._token = self.client.google_token()
-            res = requests.request(method, url, headers=self._headers(), timeout=300, **kw)
+            res = requests.request(method, url, headers={**headers, **self._headers()}, timeout=300, **kw)
         return res
 
     # ── metadata ─────────────────────────────────────────────────────────
@@ -144,8 +145,7 @@ class Drive:
             params={"uploadType": "multipart", "fields": "id,name",
                     "supportsAllDrives": "true"},
             data=body,
-            headers={**self._headers(),
-                     "content-type": f"multipart/related; boundary={boundary}"},
+            headers={"content-type": f"multipart/related; boundary={boundary}"},
         )
         res.raise_for_status()
         return res.json()["id"]
@@ -161,8 +161,7 @@ class Drive:
             params={"uploadType": "resumable", "fields": "id,name",
                     "supportsAllDrives": "true"},
             json={"name": name, "parents": [folder_id]},
-            headers={**self._headers(),
-                     "x-upload-content-type": mime,
+            headers={"x-upload-content-type": mime,
                      "x-upload-content-length": str(size)},
         )
         res.raise_for_status()
@@ -174,7 +173,7 @@ class Drive:
                 chunk = fh.read(CHUNK)
                 end = offset + len(chunk) - 1
                 for attempt in range(5):
-                    r = requests.patch(
+                    r = requests.put(
                         session,
                         data=chunk,
                         headers={**self._headers(),
@@ -187,10 +186,20 @@ class Drive:
                         if progress_cb:
                             progress_cb(size, size)
                         return r.json()["id"]
-                    if r.status_code in (308, 503) or (r.status_code == 429):
-                        offset_try = r.headers.get("range")  # resumable status
+                    if r.status_code == 308:
+                        # Drive acknowledges an inclusive byte range.
+                        acknowledged = r.headers.get("range")
+                        if acknowledged:
+                            next_offset = int(acknowledged.rsplit("-", 1)[1]) + 1
+                            if offset < next_offset <= end + 1:
+                                offset = next_offset
+                                if progress_cb:
+                                    progress_cb(offset, size)
+                                break
+                    if r.status_code in (308, 503, 429):
                         time.sleep(2 ** attempt * 2)
                         continue
                     r.raise_for_status()
-                raise RuntimeError(f"resumable upload stalled at {offset}/{size}")
+                else:
+                    raise RuntimeError(f"resumable upload stalled at {offset}/{size}")
         raise RuntimeError("upload did not complete")
