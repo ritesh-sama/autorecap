@@ -11,6 +11,7 @@ file is deleted at the end of assemble.
 from __future__ import annotations
 
 import math
+import numpy as np
 import re
 import shutil
 import subprocess
@@ -200,8 +201,24 @@ def _benchmark_resolution(src: Path, workdir: Path) -> int:
     return 1080
 
 
+def _seen_before(samples, history):
+    """Compare consecutive thumbnails, not just similar subjects or one frame."""
+    if len(samples) < 3 or not history:
+        return False
+    past = np.concatenate(history)
+    n = max(3, math.ceil(len(samples) * .6))
+    if len(past) < n:
+        return False
+    for i in range(len(samples)-n+1):
+        distances = np.abs(past[:len(past)-n+1] - samples[i]).mean(axis=1)
+        for j in np.flatnonzero(distances < 6):
+            if np.abs(past[j:j+n] - samples[i:i+n]).mean() < 5:
+                return True
+    return False
+
+
 def _cut(src: Path, out: Path, start: float, length: float, height: int,
-         duck: bool, bounds=None) -> None:
+         duck: bool, bounds=None, history=None) -> None:
     w = 1920 if height == 1080 else 1280
     vf = (f"blackdetect=d=0.45:pix_th=0.06:pic_th=0.985,scale={w}:{height}:force_original_aspect_ratio=decrease,"
           f"pad={w}:{height}:(ow-iw)/2:(oh-ih)/2,fps=30")
@@ -213,23 +230,39 @@ def _cut(src: Path, out: Path, start: float, length: float, height: int,
     else:
         cmd += ["-an"]
     cmd.append(str(out))
-    first = run_command(cmd, capture=True)
-    if not bounds or "black_start:" not in first.stderr:
-        return
-    # Try opposite ends of this shot's own time slice, keeping the original
-    # until a replacement has passed the same test.
-    lo, hi = bounds
-    tmp = out.with_suffix(".alternate.mp4")
-    for alt in sorted((lo, hi - length), key=lambda x: -abs(x-start)):
-        if alt < lo or alt + length > hi + 0.001 or abs(alt-start) < 0.4:
-            continue
-        cmd[3], cmd[-1] = f"{alt:.2f}", str(tmp)
-        result = run_command(cmd, capture=True, check=False)
-        if result.returncode == 0 and "black_start:" not in result.stderr and ffprobe_duration(tmp) >= length - 0.1:
-            tmp.replace(out)
-            log.info("Replaced black footage at %.2fs with %.2fs", start, alt)
-            return
-        tmp.unlink(missing_ok=True)
+    # Sample the same decoded stream during encoding, without a second seek.
+    preview = out.with_suffix(".gray")
+    def render(x, dest, check):
+        args = cmd.copy()
+        args[3], args[-1] = f"{x:.4f}", str(dest)
+        args += ["-map", "0:v:0", "-an", "-vf", "fps=4,scale=24:16,format=gray",
+                 "-f", "rawvideo", str(preview)]
+        try:
+            proc = run_command(args, capture=True, check=check)
+            if proc.returncode:
+                return None
+            samples = np.fromfile(preview, dtype=np.uint8).reshape(-1, 384).astype(np.int16)
+            return samples, "black_start:" in proc.stderr
+        finally:
+            preview.unlink(missing_ok=True)
+
+    samples, black = render(start, out, True)
+    seen = history if history is not None else []
+    if bounds and (black or _seen_before(samples, seen)):
+        lo, hi = bounds
+        tmp = out.with_suffix(".alternate.mp4")
+        for alt in sorted((lo, hi-length, (lo+hi-length)/2), key=lambda x: -abs(x-start)):
+            if alt < lo or alt + length > hi + .001 or abs(alt-start) < .4:
+                continue
+            result = render(alt, tmp, False)
+            if result and not result[1] and not _seen_before(result[0], seen) and ffprobe_duration(tmp) >= length-.1:
+                tmp.replace(out)
+                samples = result[0]
+                log.info("Replaced black or repeated shot at %.2fs with %.2fs", start, alt)
+                break
+            tmp.unlink(missing_ok=True)
+    if len(samples):
+        seen.append(samples)
 
 
 def _concat(files: list[Path], out: Path, workdir: Path) -> None:
@@ -310,19 +343,23 @@ def _story_end(src, ctx):
 
 
 def _story_windows(sections, durs, end):
-    # Reserve enough distinct footage for each remaining section, working backwards.
-    result = []
-    for sec, dur in reversed(list(zip(sections, durs))):
-        hi = min(float(sec["movie_end"]), end)
-        need = dur + 1
-        if hi < need:
-            hi = end
-        lo = max(0., min(float(sec["movie_start"]), hi-need))
-        if hi <= lo:
-            raise ValueError("Not enough footage before credits")
+    """Keep original windows where possible. Divide overlaps by speech duration."""
+    needs = [d + 1 for d in durs]
+    if sum(needs) > end:
+        raise ValueError("Not enough distinct footage before credits")
+    remaining, cursor, result = sum(needs), 0., []
+    for i, (sec, need) in enumerate(zip(sections, needs)):
+        remaining -= need
+        left, right = float(sec["movie_start"]), float(sec["movie_end"])
+        if i+1 < len(sections):
+            following = float(sections[i+1]["movie_start"])
+            if following < right:
+                right = max(left, following) + (right-max(left, following))*need/(need+needs[i+1])
+        hi = min(end-remaining, max(cursor+need, right))
+        lo = max(cursor, min(left, hi-need))
         result.append(dict(sec, movie_start=lo, movie_end=hi))
-        end = lo
-    return result[::-1]
+        cursor = hi
+    return result
 
 
 def run(ctx: Context):
@@ -347,7 +384,11 @@ def run(ctx: Context):
 
     sections = script["sections"]
     story_end = _story_end(src, ctx)
-    if story_end < ctx.duration:
+    history = []
+    if story_end < ctx.duration or any(
+            s["movie_end"]-s["movie_start"] < durs[i]+1 or
+            (i and s["movie_start"] < sections[i-1]["movie_end"])
+            for i,s in enumerate(sections)):
         try:
             sections = _story_windows(sections, durs, story_end)
         except ValueError:
@@ -391,7 +432,7 @@ def run(ctx: Context):
         sec_clips: list[Path] = []
         for ci, (s, take) in enumerate(chosen):
             out = clips_dir / f"s{i:03d}_c{ci:02d}.mp4"
-            _cut(src, out, float(s["start"]), take, height, duck, s["bounds"])
+            _cut(src, out, float(s["start"]), take, height, duck, s["bounds"], history)
             sec_clips.append(out)
         if not sec_clips:
             raise RuntimeError(f"no clips produced for section {i + 1}")
