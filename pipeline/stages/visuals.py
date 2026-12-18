@@ -285,8 +285,14 @@ def _fit_narration(ctx, durs):
     if total <= 0 or sum(durs) <= 0:
         raise RuntimeError("Invalid narration duration")
     if target > 0 and abs(total - target) > target * 0.10:
-        tempo = total / target
-        if not 0.75 <= tempo <= 1.33:
+        # Use the runtime tolerance before approaching the hard voice limits.
+        ratio = total / target
+        tempo = ratio
+        if ratio < .80:
+            tempo = max(.75, min(.80, ratio / .91))
+        elif ratio > 1.25:
+            tempo = min(1.33, max(1.25, ratio / 1.09))
+        if not .90 <= ratio / tempo <= 1.099:
             raise RuntimeError(f"Narration {total:.1f}s too far from {target:.1f}s for natural pacing")
         tmp = wav.with_name("paced.wav")
         run_command(["ffmpeg", "-y", "-i", str(wav), "-af", f"atempo={tempo:.8f}",
