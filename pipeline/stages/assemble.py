@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ctx import Context
-from util import ffprobe_duration, log, run, word_count
+from util import ffprobe_duration, log, run as run_command, word_count
 
 
 def _write_list(files: list[Path], workdir: Path) -> Path:
@@ -74,7 +74,7 @@ def run(ctx: Context):
     muxed = ctx.workdir / "muxed.mp4"
     ctx.report(stage="assemble", message="Concatenating section clips")
     if not muxed.exists():
-        run(["ffmpeg", "-y", "-f", "concat", "-safe", "0",
+        run_command(["ffmpeg", "-y", "-f", "concat", "-safe", "0",
              "-i", str(_write_list(section_videos, ctx.workdir)),
              "-c", "copy", str(muxed)], capture=True)
 
@@ -131,7 +131,7 @@ def run(ctx: Context):
     if filter_parts:
         cmd += ["-filter_complex", ";".join(filter_parts)]
     cmd += ["-t", f"{narr_dur:.3f}", "-movflags", "+faststart", str(final)]
-    run(cmd, capture=True)
+    run_command(cmd, capture=True)
 
     muxed.unlink(missing_ok=True)
 

@@ -30,16 +30,18 @@ export interface DriveFile {
 // Per-isolate access-token cache (Workers isolates live ~minutes; good enough).
 let tokenCache: { token: string; exp: number } | null = null;
 
-/** Extract a Drive folder id from a pasted URL or bare id. */
+/** Extract a Drive file or folder id from a pasted URL or bare id. */
 export function parseFolderId(input: string): string | null {
   const s = (input || '').trim();
   if (!s) return null;
-  const folderMatch = s.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
-  if (folderMatch) return folderMatch[1];
-  const dMatch = s.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
-  if (dMatch) return dMatch[1];
-  if (/^[a-zA-Z0-9_-]{10,}$/.test(s)) return s;
-  return null;
+  const valid = (id: string | null) => id && /^[a-zA-Z0-9_-]{10,}$/.test(id) ? id : null;
+  if (valid(s)) return s;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' || u.hostname !== 'drive.google.com') return null;
+    const match = u.pathname.match(/\/(?:folders|file\/(?:u\/\d+\/)?d|d)\/([^/]+)/);
+    return valid(match ? match[1] : u.searchParams.get('id'));
+  } catch { return null; }
 }
 
 export function buildAuthUrl(env: Env, origin: string, state: string): string {
@@ -138,6 +140,8 @@ async function driveFetch(env: Env, url: string, init: RequestInit = {}): Promis
 
 /** Video files in a folder, oldest first (createdTime asc). */
 export async function listDriveVideos(env: Env, folderId: string): Promise<DriveFile[]> {
+  const source = await resolveDriveSource(env, folderId);
+  if (source.kind === 'video') return [source.file];
   const q = encodeURIComponent(
     `'${folderId}' in parents and mimeType contains 'video/' and trashed = false`,
   );
@@ -155,12 +159,23 @@ export async function listDriveVideos(env: Env, folderId: string): Promise<Drive
 export async function getDriveFile(env: Env, fileId: string): Promise<DriveFile | null> {
   const url =
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}` +
-    `?fields=id,name,mimeType,createdTime&supportsAllDrives=true`;
+    `?fields=id,name,mimeType,createdTime,size,trashed&supportsAllDrives=true`;
   const res = await driveFetch(env, url);
   if (res.status === 404) return null;
   const body = (await res.json()) as DriveFile & { error?: { message?: string } };
   if (!res.ok) throw new Error(`drive get failed: ${res.status} ${body.error?.message || ''}`);
+  if ((body as DriveFile & { trashed?: boolean }).trashed) return null;
   return body;
 }
 
 export const VIDEO_EXT_RE = /\.(mp4|mkv|mov|avi|webm|m4v|mpg|mpeg|ts|flv)$/i;
+
+export async function resolveDriveSource(env: Env, id: string, folderOnly = false) {
+  const file = await getDriveFile(env, id);
+  if (!file) throw new Error('Drive item unavailable. Check access with the connected account.');
+  if (file.mimeType === 'application/vnd.google-apps.folder') return { kind: 'folder' as const, file };
+  if (folderOnly) throw new Error('Choose a folder for review output.');
+  if (!VIDEO_EXT_RE.test(file.name) || !(file.mimeType?.startsWith('video/') || file.mimeType === 'application/octet-stream'))
+    throw new Error('Choose a supported video file (such as MP4 or MKV) or a Drive folder.');
+  return { kind: 'video' as const, file };
+}

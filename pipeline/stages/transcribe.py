@@ -6,7 +6,7 @@ import os
 
 from ctx import Context
 from srt import parse_srt
-from util import log, run, save_json
+from util import log, run as run_command, save_json
 
 
 def is_done(ctx: Context) -> bool:
@@ -28,7 +28,7 @@ def run(ctx: Context):
     src = ctx.source_path()
     audio = ctx.workdir / "audio16k.wav"
     ctx.report(stage="transcribe", message="Extracting 16 kHz mono audio")
-    run(["ffmpeg", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
+    run_command(["ffmpeg", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
          "-c:a", "pcm_s16le", str(audio)])
 
     from faster_whisper import WhisperModel  # deferred heavy import

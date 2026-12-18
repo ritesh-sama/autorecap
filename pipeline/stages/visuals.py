@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from ctx import Context
-from util import ffprobe_duration, log, run, save_json
+from util import ffprobe_duration, log, run as run_command, save_json
 
 _STOP = {
     "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for",
@@ -70,7 +70,7 @@ def _benchmark_resolution(src: Path, workdir: Path) -> int:
     """Return target height (1080 or 720) from a 2-second encode benchmark."""
     test = workdir / "bench.mp4"
     t0 = time.time()
-    run(["ffmpeg", "-y", "-ss", "5", "-t", "2", "-i", str(src), "-an",
+    run_command(["ffmpeg", "-y", "-ss", "5", "-t", "2", "-i", str(src), "-an",
          "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,"
                 "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -98,13 +98,13 @@ def _cut(src: Path, out: Path, start: float, length: float, height: int,
     else:
         cmd += ["-an"]
     cmd.append(str(out))
-    run(cmd, capture=True)
+    run_command(cmd, capture=True)
 
 
 def _concat(files: list[Path], out: Path, workdir: Path) -> None:
     lst = workdir / "concat_list.txt"
     lst.write_text("".join(f"file '{f.resolve()}'\n" for f in files), encoding="utf-8")
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+    run_command(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
          "-c", "copy", str(out)], capture=True)
 
 
@@ -204,7 +204,7 @@ def run(ctx: Context):
         shutil.copy2(frames_dir / pick, thumb_src)
     else:
         # last resort: grab the middle of the film
-        run(["ffmpeg", "-y", "-ss", f"{ctx.duration / 2:.1f}", "-i", str(src),
+        run_command(["ffmpeg", "-y", "-ss", f"{ctx.duration / 2:.1f}", "-i", str(src),
              "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "4", str(thumb_src)],
             capture=True, check=False)
     shutil.rmtree(frames_dir, ignore_errors=True)

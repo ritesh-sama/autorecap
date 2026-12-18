@@ -31,7 +31,7 @@ import {
   exchangeCodeForTokens,
   disconnectGoogle,
   isGoogleConnected,
-  getDriveFile,
+  resolveDriveSource,
   parseFolderId,
 } from './google';
 import { cancelWorkflowRun, dispatchWorkflow } from './github';
@@ -96,7 +96,7 @@ function validateSettingsPatch(patch: Record<string, unknown>): { ok: true; clea
       case 'recap_folder_id': {
         if (s === '') { clean[k] = ''; break; }
         const id = parseFolderId(s);
-        if (!id) return { ok: false, error: `${k}: not a valid Drive folder URL/id` };
+        if (!id) return { ok: false, error: k === 'drive_folder_id' ? 'Enter a Drive video or folder link or ID.' : 'Enter a review folder link or ID.' };
         clean[k] = id;
         break;
       }
@@ -416,20 +416,25 @@ export async function handleApi(
     const patchIn = (body.settings || {}) as Record<string, unknown>;
     const v = validateSettingsPatch(patchIn);
     if (v.ok === false) return json({ error: v.error }, { status: 400 });
+    try {
+      if (v.clean.drive_folder_id || v.clean.recap_folder_id) {
+        const current = await getSettings(env.DB);
+        if (v.clean.drive_folder_id && v.clean.drive_folder_id !== current.drive_folder_id)
+          await resolveDriveSource(env, v.clean.drive_folder_id);
+        if (v.clean.recap_folder_id && v.clean.recap_folder_id !== current.recap_folder_id)
+          await resolveDriveSource(env, v.clean.recap_folder_id, true);
+      }
+    } catch (e) { return json({ error: String(e) }, { status: 400 }); }
     await setSettings(env.DB, v.clean);
     return json(await settingsPayload(env));
   }
 
   if (path === '/api/drive/validate' && method === 'GET') {
     const id = parseFolderId(url.searchParams.get('folder') || '');
-    if (!id) return json({ ok: false, error: 'Not a Drive folder URL or id' }, { status: 400 });
+    if (!id) return json({ ok: false, error: 'Enter a Drive video or folder link or ID.' }, { status: 400 });
     try {
-      const file = await getDriveFile(env, id);
-      if (!file) return json({ ok: false, error: 'Folder not found (check sharing with the connected account)' }, { status: 404 });
-      if (file.mimeType !== 'application/vnd.google-apps.folder') {
-        return json({ ok: false, error: 'That file is not a folder' }, { status: 400 });
-      }
-      return json({ ok: true, id: file.id, name: file.name });
+      const { file, kind } = await resolveDriveSource(env, id);
+      return json({ ok: true, id: file.id, name: file.name, kind });
     } catch (e) {
       return json({ ok: false, error: String(e).slice(0, 200) }, { status: 502 });
     }

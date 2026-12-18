@@ -6,7 +6,7 @@ concatenate → narration.wav. Idempotent: reuses existing segment files.
 from __future__ import annotations
 
 from ctx import Context
-from util import ffprobe_duration, log, run, save_json
+from util import ffprobe_duration, log, run as run_command, save_json
 
 
 def is_done(ctx: Context) -> bool:
@@ -43,7 +43,7 @@ def run(ctx: Context):
         encoding="utf-8",
     )
     narration = ctx.workdir / "narration.wav"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
+    run_command(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
          "-c", "copy", str(narration)])
     total = ffprobe_duration(narration)
     ctx.set("section_durs", durs)

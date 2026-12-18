@@ -250,8 +250,8 @@ async function viewJobs(){
   if (!setupDone){
     checklist = `<div class="check"><b>⏳ Setup checklist</b><ol>
       <li>${sd.google.connected?'✅':'☐'} <a href="/api/google/auth">Connect Google</a> (Drive + YouTube, done on this site)</li>
-      <li>${sd.settings.drive_folder_id?'✅':'☐'} Set the source Drive folder in <a href="#/settings">Settings</a></li>
-      <li>☐ Drop videos into the folder, then press <b>Run now</b></li>
+      <li>${sd.settings.drive_folder_id?'✅':'☐'} Choose a Drive video or folder in <a href="#/settings">Settings</a></li>
+      <li>☐ Save your source, then press <b>Run now</b></li>
     </ol></div>`;
   }
 
@@ -264,7 +264,7 @@ async function viewJobs(){
       <button class="btn primary" id="run-now">▶ Run now</button>
     </div>
     <div class="card" style="padding:.4rem .6rem">
-      ${jobs.length === 0 ? '<p class="muted center" style="padding:2rem 0">No jobs yet. Connect Google, pick a folder, then hit “Run now” — or wait for the daily schedule.</p>' : `
+      ${jobs.length === 0 ? '<p class="muted center" style="padding:2rem 0">No jobs yet. Connect Google, choose a video or folder, then hit “Run now” — or wait for the daily schedule.</p>' : `
       <table class="jobs">
         <thead><tr><th>File</th><th>Status</th><th>Progress</th><th>Stage</th><th>Created</th><th>Finished</th><th>Links</th><th>Error</th><th>Actions</th></tr></thead>
         <tbody>${jobs.map(jobRow).join('')}</tbody>
@@ -277,6 +277,7 @@ async function viewJobs(){
       const r = await api('/api/run-now', {method:'POST'});
       if (r.dispatched) toast(`Dispatched job for the next queued file (${r.job_id.slice(0,8)}…)`);
       else if (r.error) toast(r.error, true);
+      else if (r.skipped === 'queue_empty') toast('No new videos. For a failed movie, use Retry in Jobs.');
       else toast(`Skipped: ${r.skipped}${r.detail ? ' — '+r.detail : ''}`);
     } catch(err){ toast(err.message, true); }
     b.disabled = false; b.textContent = '▶ Run now';
@@ -434,10 +435,10 @@ async function viewSettings(){
       <h2>Google Drive</h2>
       <div class="grid2">
         <div>
-          <label class="f">Source folder URL or ID <span class="muted">(videos to recap)</span></label>
-          <div class="row"><input type="text" id="set-drive_folder_id" value="${esc(s.drive_folder_id)}" placeholder="https://drive.google.com/drive/folders/…">
+          <label class="f">Drive video or folder link or ID <span class="muted">(source)</span></label>
+          <div class="row"><input type="text" id="set-drive_folder_id" value="${esc(s.drive_folder_id)}" placeholder="Paste a Google Drive movie or folder link">
             <button class="btn" id="validate-folder">Validate</button></div>
-          <div class="hint" id="folder-msg">${s.drive_folder_id? 'Current id: <span class="mono">'+esc(s.drive_folder_id)+'</span>':''}</div>
+          <div class="hint">A movie link selects one video. A folder queues unseen videos, oldest first. Save changes before running. For a failed video, use Retry in Jobs.</div><div class="hint" id="folder-msg">${s.drive_folder_id? 'Current id: <span class="mono">'+esc(s.drive_folder_id)+'</span>':''}</div>
         </div>
         <div>
           <label class="f">Review-mode “Recaps” folder <span class="muted">(optional)</span></label>
@@ -522,7 +523,7 @@ async function viewSettings(){
     msg.textContent = 'Validating…';
     try {
       const r = await api(`/api/drive/validate?folder=${encodeURIComponent($('#set-drive_folder_id').value)}`);
-      msg.innerHTML = r.ok ? `✅ <b>${esc(r.name)}</b> <span class="mono">${esc(r.id)}</span>` : `❌ ${esc(r.error)}`;
+      msg.innerHTML = r.ok ? `✅ ${r.kind === "video" ? "Video" : "Folder"}: <b>${esc(r.name)}</b> <span class="mono">${esc(r.id)}</span>` : `❌ ${esc(r.error)}`;
     } catch(err){ msg.textContent = '❌ ' + err.message; }
   };
 

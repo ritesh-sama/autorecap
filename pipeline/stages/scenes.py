@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from ctx import Context
-from util import log, run, save_json
+from util import log, run as run_command, save_json
 
 MAX_SCENES = 350          # hard cap — keeps disk + Gemini calls bounded
 BATCH = 6                 # images per caption request
@@ -24,7 +24,7 @@ def is_done(ctx: Context) -> bool:
 
 def _detect(src: Path, workdir: Path, duration: float) -> list[tuple[float, float]]:
     det = workdir / "det.mp4"
-    run(["ffmpeg", "-y", "-i", str(src), "-vf", "scale=-2:480", "-an",
+    run_command(["ffmpeg", "-y", "-i", str(src), "-vf", "scale=-2:480", "-an",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", str(det)])
     scenes: list[tuple[float, float]] = []
     try:
@@ -59,7 +59,7 @@ def _detect(src: Path, workdir: Path, duration: float) -> list[tuple[float, floa
 
 
 def _extract_frame(src: Path, t: float, out: Path) -> bool:
-    proc = run(["ffmpeg", "-y", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+    proc = run_command(["ffmpeg", "-y", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
                 "-vf", f"scale={FRAME_W}:-2", "-q:v", "4", str(out)],
                check=False, capture=True)
     return proc.returncode == 0 and out.exists() and out.stat().st_size > 0
