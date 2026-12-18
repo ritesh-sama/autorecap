@@ -113,6 +113,33 @@ def is_done(ctx: Context) -> bool:
     return bool(secs) and all(Path(p).exists() for p in secs) and ctx.stage_done("visuals")
 
 
+def _fit_narration(ctx, durs):
+    """Measure the actual voice before cutting footage, including resumed jobs."""
+    wav = ctx.workdir / "narration.wav"
+    total = ffprobe_duration(wav)
+    target = ctx.target_sec
+    if total <= 0 or sum(durs) <= 0:
+        raise RuntimeError("Invalid narration duration")
+    if target > 0 and abs(total - target) > target * 0.10:
+        tempo = total / target
+        if not 0.75 <= tempo <= 1.33:
+            raise RuntimeError(f"Narration {total:.1f}s too far from {target:.1f}s for natural pacing")
+        tmp = wav.with_name("paced.wav")
+        run_command(["ffmpeg", "-y", "-i", str(wav), "-af", f"atempo={tempo:.8f}",
+                     "-c:a", "pcm_s16le", str(tmp)], capture=True)
+        measured = ffprobe_duration(tmp)
+        if abs(measured - target) > target * 0.10:
+            raise RuntimeError(f"Adjusted narration {measured:.1f}s outside target {target:.1f}s")
+        log.info("Narration %.2fs → %.2fs at %.3fx", total, measured, tempo)
+        tmp.replace(wav)
+        total = measured
+    scale = total / sum(durs)
+    adjusted = [float(d) * scale for d in durs]
+    ctx.set("section_durs", adjusted)
+    ctx.set("narration_duration", total)
+    return adjusted
+
+
 def run(ctx: Context):
     src = ctx.source_path()
     script = ctx.get("script")
@@ -123,6 +150,10 @@ def run(ctx: Context):
     if not scenes:
         raise RuntimeError("no scenes — scenes stage must run first")
 
+    if len(durs) != len(script["sections"]):
+        raise RuntimeError("Missing section timings")
+    durs = _fit_narration(ctx, durs)
+    audio_end = video_end = 0.0
     duck = ctx.settings.get("duck_original") == "1"
     height = _benchmark_resolution(src, ctx.workdir)
     clips_dir = ctx.workdir / "clips"
@@ -152,25 +183,27 @@ def run(ctx: Context):
         if len(ordered) > 1 and ranked and ranked[0][0] < 0.05:
             # captions were unhelpful → evenly spaced within candidates
             step = max(1, len(ordered) // 4)
-            ordered = ordered[::step]
+            ordered = ordered[::step] + [s for j, s in enumerate(ordered) if j % step]
 
         chosen: list[tuple[dict, float]] = []
-        remaining = float(narr_dur)
+        audio_end += float(narr_dur)
+        remaining = max(0.4, audio_end - video_end)
+        if i == len(sections) - 1:
+            remaining += 0.1  # final mux trims to the exact narration length
         for s in ordered:
-            if remaining <= 0.05:
+            if remaining <= 0.001:
                 break
             avail = float(s["end"]) - float(s["start"])
             if avail < 1.0:
                 continue
             take = min(avail, remaining)
-            if remaining < 1.2 and chosen:
-                break
             chosen.append((s, take))
             remaining -= take
 
-        if remaining > 0.1 and not chosen:  # ultra-short section edge case
-            s = ordered[0] if ordered else scenes[0]
-            chosen.append((s, min(float(s["end"]) - float(s["start"]), float(narr_dur))))
+        # Sparse scene detection can leave even a partially filled section short.
+        if remaining > 0.001:
+            start = max(0.0, min(me - remaining, ctx.duration - remaining))
+            chosen.append(({"start": start}, remaining))
 
         # Track the strongest mid-film captioned frame for the thumbnail.
         mid = (ms + me) / 2
@@ -193,6 +226,7 @@ def run(ctx: Context):
             f.unlink(missing_ok=True)
         section_videos.append(str(sec_out))
         actual = ffprobe_duration(sec_out)
+        video_end += actual
         log.info("section %d video %.2fs (narration %.2fs)", i + 1, actual, narr_dur)
 
     # Save the chosen thumbnail source frame, then drop ALL frames (disk).
