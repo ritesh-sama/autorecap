@@ -42,11 +42,19 @@ def run(ctx: Context):
     backend = ctx.tts()
     durs: list[float] = []
     files = []
-    for i, sec in enumerate(sections):
-        ctx.report(stage="tts", message=f"Narrating section {i + 1}/{len(sections)}")
+    groups = []
+    for sec in sections:
+        if groups and "beat" in sec and groups[-1][0].get("beat") == sec["beat"]:
+            groups[-1].append(sec)
+        else:
+            groups.append([sec])
+    for i, group in enumerate(groups):
+        sec = group[0]
+        size = len(group)
+        ctx.report(stage="tts", message=f"Narrating passage {i + 1}/{len(groups)}")
         lines = []
         action = script.get("action_cut")
-        for j, text in enumerate([sec["text"]] if action else _lines(str(sec["text"]))):
+        for j, text in enumerate([" ".join(s["text"] for s in group)] if action else _lines(str(sec["text"]))):
             key = hashlib.sha256(f"{speed}:{text}".encode()).hexdigest()[:16]
             out = tts_dir / f"line_{i:03d}_{j:03d}_{key}.wav"
             if not out.exists() or out.stat().st_size <= 1000:
@@ -56,12 +64,23 @@ def run(ctx: Context):
                 raise RuntimeError(f"Empty narration in section {i+1}, line {j+1}")
             if action:
                 # Fit each complete line to a whole number of video frames.
-                goal = script["shot_sec"]
-                dur_out = round(30 * max(3., min(4., max(dur / 1.2, min(goal, dur / .83))))) / 30
+                targets = [3.1 if s.get("pace") == "fast" else
+                           3.95 if s.get("pace") == "slow" else script["shot_sec"]
+                           for s in group]
+                goal = sum(targets)
+                dur_out = round(30 * max(3.*size, min(4.*size, max(dur / 1.2, min(goal, dur / .83))))) / 30
                 pace = max(.83, dur / (dur_out - .06))
                 if pace > 1.48:
-                    log.warning("Skipping overlong voice line %d", i+1)
-                    continue
+                    # Recover from runaway synthesis without dropping a story beat.
+                    log.warning("Retrying overlong passage %d", i+1)
+                    retry = out.with_name(out.stem + "_retry.wav")
+                    backend.synthesize_wav(text, retry, speed=speed)
+                    dur = ffprobe_duration(retry)
+                    if dur <= 0 or dur > 1.48 * (4 * size - .06):
+                        raise RuntimeError(f"Narration passage {i+1} too long or empty after retry")
+                    retry.replace(out)
+                    dur_out = round(30 * max(3.*size, min(4.*size, max(dur / 1.2, min(goal, dur / .83))))) / 30
+                    pace = max(.83, dur / (dur_out - .06))
                 fitted = tts_dir / f"fit_{i:04d}.wav"
                 run_command(["ffmpeg", "-y", "-i", str(out), "-af",
                              f"atempo={pace:.7f},aresample=24000,apad,atrim=end_sample={round(dur_out*24000)}",
@@ -69,8 +88,20 @@ def run(ctx: Context):
                 out, dur = fitted, dur_out
             lines.append({"text": text, "seconds": dur})
             files.append(out)
-        sec["spoken_lines"] = lines
-        durs.append(sum(line["seconds"] for line in lines))
+        if size == 1:
+            sec["spoken_lines"] = lines
+            durs.append(sum(line["seconds"] for line in lines))
+        else:
+            # Track clause boundaries by word weight within the measured recording.
+            remaining = round(30 * dur)
+            weights = [len(s["text"].split()) * target ** .5 for s, target in zip(group, targets)]
+            for k, shot in enumerate(group):
+                left = size-k-1
+                frames = round(remaining * weights[k] / sum(weights[k:]))
+                frames = max(90, remaining-120*left, min(120, remaining-90*left, frames))
+                remaining -= frames
+                shot["spoken_lines"] = [dict(text=shot["text"], seconds=frames/30)]
+                durs.append(frames/30)
     if script.get("action_cut"):
         sections = [sec for sec in sections if sec["spoken_lines"]]
         durs = [d for d in durs if d > 0]
