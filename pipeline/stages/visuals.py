@@ -101,6 +101,86 @@ def _plan_shots(scenes, sec, seconds, duration):
     return chosen
 
 
+def _sync_shots(ctx, scenes, sec, seconds, duration):
+    """Align measured speech boundaries with ordered, non-overlapping source shots."""
+    lines = sec.get("spoken_lines")
+    if not lines:
+        return _plan_shots(scenes, sec, seconds, duration)
+    lo, hi = max(0., sec["movie_start"]), min(duration, sec["movie_end"])
+    frames = round(seconds * 30)
+    total = sum(line["seconds"] for line in lines)
+    if hi-lo < frames/30 + .1 or total <= 0:
+        return _plan_shots(scenes, sec, seconds, duration)
+    cues = []
+    elapsed = prev = 0
+    pending = ""
+    for line in lines:
+        elapsed += line["seconds"]
+        boundary = round(frames * elapsed / total)
+        pending += " " + line["text"]
+        if boundary-prev < 12 or 0 < frames-boundary < 12:
+            continue
+        n = math.ceil((boundary-prev)/87)
+        words = pending.split()
+        for j in range(n):
+            a = prev + round(j*(boundary-prev)/n)
+            b = prev + round((j+1)*(boundary-prev)/n)
+            phrase = " ".join(words[j*len(words)//n:(j+1)*len(words)//n])
+            cues.append((a/30, (b-a)/30, phrase or pending, pending))
+        prev, pending = boundary, ""
+    if not cues or prev != frames:
+        return _plan_shots(scenes, sec, seconds, duration)
+
+    evidence = []
+    def add(t, text, weight):
+        if text and lo <= t <= hi:
+            evidence.append((t, {"caption": text}, weight))
+    for scene in scenes:
+        add((scene["start"]+scene["end"])/2, scene.get("caption"), 1.)
+    for row in ctx.get("transcript") or []:
+        add((row["start"]+row["end"])/2, row.get("text"), .7)
+    outline = ctx.get("outline") or {}
+    for event in outline.get("events", []) if isinstance(outline, dict) else []:
+        if isinstance(event, dict) and isinstance(event.get("t"), (float, int)):
+            add(event["t"], event.get("desc"), .9)
+    docs = [item[1] for item in evidence]
+    cache = {}
+    def scores(text):
+        if text not in cache:
+            cache[text] = {id(doc): value for value, doc in _rank(text, docs)}
+        return cache[text]
+
+    # Maximize combined relevance across all cuts. Uniform candidates ensure
+    # there is a path even when no matching dialogue or caption exists.
+    states = [(lo, 0., [])]
+    for offset, take, phrase, sentence in cues:
+        ideal = lo + (hi-lo)*(offset+take/2)/(frames/30) - take/2
+        options = {ideal: 0.}
+        local, whole = scores(phrase), scores(sentence)
+        for t, doc, weight in evidence:
+            score = weight*(.72*local[id(doc)] + .28*whole[id(doc)])
+            if score < .055:
+                continue
+            x = min(hi-take, max(lo, t-take/2))
+            options[x] = max(options.get(x, 0.), score)
+        next_states = []
+        for x, match in sorted(options.items()):
+            prior = max((s for s in states if s[0] <= x+.00001),
+                        key=lambda s:s[1], default=None)
+            if prior is None:
+                continue
+            value = prior[1] + match - .18*abs(x-ideal)/(hi-lo)
+            next_states.append((x+take, value, prior[2]+[(x,take)]))
+        states = next_states
+    path = max(states, key=lambda s:s[1])[2]
+    result = []
+    for j,(x,take) in enumerate(path):
+        left = (sum(path[j-1])+x)/2 if j else lo
+        right = (x+take+path[j+1][0])/2 if j+1<len(path) else hi
+        result.append(({"start": x, "bounds": (left,right)}, take))
+    return result
+
+
 def _benchmark_resolution(src: Path, workdir: Path) -> int:
     """Return target height (1080 or 720) from a 2-second encode benchmark."""
     test = workdir / "bench.mp4"
@@ -298,7 +378,7 @@ def run(ctx: Context):
         remaining = max(0.4, audio_end - video_end)
         if i == len(sections) - 1:
             remaining += 0.1  # final mux trims to the exact narration length
-        chosen = _plan_shots(cands, sec, remaining, story_end)
+        chosen = _sync_shots(ctx, cands, sec, remaining, story_end)
 
         # Track the strongest mid-film captioned frame for the thumbnail.
         mid = (ms + me) / 2
