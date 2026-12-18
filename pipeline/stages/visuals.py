@@ -96,7 +96,7 @@ def _plan_shots(scenes, sec, seconds, duration):
             _, best = max(_rank(" ".join(words), options), key=score)
             start = (max(a, best["start"]) + min(b, best["end"]) - take)/2
         start = max(0., min(duration-take, max(a, min(start, b-take))))
-        chosen.append(({"start": start}, take))
+        chosen.append(({"start": start, "bounds": (a, b)}, take))
     return chosen
 
 
@@ -120,9 +120,9 @@ def _benchmark_resolution(src: Path, workdir: Path) -> int:
 
 
 def _cut(src: Path, out: Path, start: float, length: float, height: int,
-         duck: bool) -> None:
+         duck: bool, bounds=None) -> None:
     w = 1920 if height == 1080 else 1280
-    vf = (f"scale={w}:{height}:force_original_aspect_ratio=decrease,"
+    vf = (f"blackdetect=d=0.45:pix_th=0.06:pic_th=0.985,scale={w}:{height}:force_original_aspect_ratio=decrease,"
           f"pad={w}:{height}:(ow-iw)/2:(oh-ih)/2,fps=30")
     cmd = ["ffmpeg", "-y", "-ss", f"{start:.2f}", "-t", f"{max(0.4, length):.2f}",
            "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
@@ -132,7 +132,23 @@ def _cut(src: Path, out: Path, start: float, length: float, height: int,
     else:
         cmd += ["-an"]
     cmd.append(str(out))
-    run_command(cmd, capture=True)
+    first = run_command(cmd, capture=True)
+    if not bounds or "black_start:" not in first.stderr:
+        return
+    # Try opposite ends of this shot's own time slice, keeping the original
+    # until a replacement has passed the same test.
+    lo, hi = bounds
+    tmp = out.with_suffix(".alternate.mp4")
+    for alt in sorted((lo, hi - length), key=lambda x: -abs(x-start)):
+        if alt < lo or alt + length > hi + 0.001 or abs(alt-start) < 0.4:
+            continue
+        cmd[3], cmd[-1] = f"{alt:.2f}", str(tmp)
+        result = run_command(cmd, capture=True, check=False)
+        if result.returncode == 0 and "black_start:" not in result.stderr and ffprobe_duration(tmp) >= length - 0.1:
+            tmp.replace(out)
+            log.info("Replaced black footage at %.2fs with %.2fs", start, alt)
+            return
+        tmp.unlink(missing_ok=True)
 
 
 def _concat(files: list[Path], out: Path, workdir: Path) -> None:
@@ -228,7 +244,7 @@ def run(ctx: Context):
         sec_clips: list[Path] = []
         for ci, (s, take) in enumerate(chosen):
             out = clips_dir / f"s{i:03d}_c{ci:02d}.mp4"
-            _cut(src, out, float(s["start"]), take, height, duck)
+            _cut(src, out, float(s["start"]), take, height, duck, s["bounds"])
             sec_clips.append(out)
         if not sec_clips:
             raise RuntimeError(f"no clips produced for section {i + 1}")
