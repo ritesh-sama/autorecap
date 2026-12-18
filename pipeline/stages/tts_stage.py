@@ -5,6 +5,9 @@ concatenate → narration.wav. Idempotent: reuses existing segment files.
 
 from __future__ import annotations
 
+import hashlib
+import re
+
 from ctx import Context
 from util import ffprobe_duration, log, run as run_command, save_json
 
@@ -13,6 +16,18 @@ def is_done(ctx: Context) -> bool:
     return (ctx.get("section_durs") is not None
             and (ctx.workdir / "narration.wav").exists()
             and ctx.stage_done("tts"))
+
+
+def _lines(text):
+    # Keep initials and honorifics with the next word.
+    chunks = re.split(r'(?<=[.!?])\s+(?=[A-Z0-9“"])', text.strip())
+    lines = []
+    for chunk in chunks:
+        if lines and re.search(r'\b(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr)\.$', lines[-1]):
+            lines[-1] += " " + chunk
+        else:
+            lines.append(chunk)
+    return lines
 
 
 def run(ctx: Context):
@@ -26,22 +41,25 @@ def run(ctx: Context):
 
     backend = ctx.tts()
     durs: list[float] = []
+    files = []
     for i, sec in enumerate(sections):
-        out = tts_dir / f"seg_{i:03d}.wav"
-        if out.exists() and out.stat().st_size > 1000:
+        ctx.report(stage="tts", message=f"Narrating section {i + 1}/{len(sections)}")
+        lines = []
+        for j, text in enumerate(_lines(str(sec["text"]))):
+            key = hashlib.sha256(f"{speed}:{text}".encode()).hexdigest()[:16]
+            out = tts_dir / f"line_{i:03d}_{j:03d}_{key}.wav"
+            if not out.exists() or out.stat().st_size <= 1000:
+                backend.synthesize_wav(text, out, speed=speed)
             dur = ffprobe_duration(out)
-        else:
-            ctx.report(stage="tts",
-                       message=f"Narrating section {i + 1}/{len(sections)}")
-            dur = backend.synthesize_wav(str(sec["text"]).strip(), out, speed=speed)
-        durs.append(round(dur, 3))
-        log.info("section %d → %.2fs", i + 1, dur)
-
+            if dur <= 0:
+                raise RuntimeError(f"Empty narration in section {i+1}, line {j+1}")
+            lines.append({"text": text, "seconds": dur})
+            files.append(out)
+        sec["spoken_lines"] = lines
+        durs.append(sum(line["seconds"] for line in lines))
+    ctx.set("script", script)
     concat_list = tts_dir / "list.txt"
-    concat_list.write_text(
-        "".join(f"file 'seg_{i:03d}.wav'\n" for i in range(len(sections))),
-        encoding="utf-8",
-    )
+    concat_list.write_text("".join(f"file '{p.name}'\n" for p in files), encoding="utf-8")
     narration = ctx.workdir / "narration.wav"
     run_command(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
          "-c", "copy", str(narration)])
