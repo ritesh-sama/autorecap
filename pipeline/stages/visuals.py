@@ -66,6 +66,40 @@ def _rank(section_text: str, scenes: list[dict]) -> list[tuple[float, dict]]:
     return sorted(scored, key=lambda x: -x[0])
 
 
+def _plan_shots(scenes, sec, seconds, duration):
+    """Pick one relevant shot per chronological slice of the source window."""
+    lo, hi = max(0., float(sec["movie_start"])), min(duration, float(sec["movie_end"]))
+    if hi <= lo:
+        raise ValueError("Empty source window")
+    # Reserve a frame for rounding and AAC padding. Use cumulative frame counts.
+    frames = max(12, round(seconds * 30))
+    count = math.ceil(frames / 87)
+    # If the window is too short, use adjacent footage instead of looping it.
+    missing = max(0., frames / 30 + count / 30 - (hi - lo))
+    hi = min(duration, hi + missing)
+    lo = max(0., min(lo, hi - (frames + count) / 30))
+    text = str(sec.get("text", "")).split()
+    chosen = []
+    for j in range(count):
+        a = lo + (hi - lo) * j / count
+        b = lo + (hi - lo) * (j + 1) / count
+        take = (round((j+1)*frames/count) - round(j*frames/count)) / 30
+        words = text[j*len(text)//count:(j+1)*len(text)//count]
+        options = [s for s in scenes if min(b, s["end"]) > max(a, s["start"])]
+        center = (a+b)/2
+        start = center - take/2
+        if options:
+            def score(pair):
+                relevance, scene = pair
+                left, right = max(a, scene["start"]), min(b, scene["end"])
+                return (relevance, min(take, right-left), -abs((left+right)/2-center))
+            _, best = max(_rank(" ".join(words), options), key=score)
+            start = (max(a, best["start"]) + min(b, best["end"]) - take)/2
+        start = max(0., min(duration-take, max(a, min(start, b-take))))
+        chosen.append(({"start": start}, take))
+    return chosen
+
+
 def _benchmark_resolution(src: Path, workdir: Path) -> int:
     """Return target height (1080 or 720) from a 2-second encode benchmark."""
     test = workdir / "bench.mp4"
@@ -177,33 +211,11 @@ def run(ctx: Context):
             center = (ms + me) / 2
             cands = sorted(scenes, key=lambda s: abs((s["start"] + s["end"]) / 2 - center))[:8]
 
-        ranked = _rank(str(sec.get("text", "")), cands)
-        # Selection order: best caption match first, then even spacing fallback.
-        ordered = [s for _, s in ranked]
-        if len(ordered) > 1 and ranked and ranked[0][0] < 0.05:
-            # captions were unhelpful → evenly spaced within candidates
-            step = max(1, len(ordered) // 4)
-            ordered = ordered[::step] + [s for j, s in enumerate(ordered) if j % step]
-
-        chosen: list[tuple[dict, float]] = []
         audio_end += float(narr_dur)
         remaining = max(0.4, audio_end - video_end)
         if i == len(sections) - 1:
             remaining += 0.1  # final mux trims to the exact narration length
-        for s in ordered:
-            if remaining <= 0.001:
-                break
-            avail = float(s["end"]) - float(s["start"])
-            if avail < 1.0:
-                continue
-            take = min(avail, remaining)
-            chosen.append((s, take))
-            remaining -= take
-
-        # Sparse scene detection can leave even a partially filled section short.
-        if remaining > 0.001:
-            start = max(0.0, min(me - remaining, ctx.duration - remaining))
-            chosen.append(({"start": start}, remaining))
+        chosen = _plan_shots(cands, sec, remaining, ctx.duration)
 
         # Track the strongest mid-film captioned frame for the thumbnail.
         mid = (ms + me) / 2
