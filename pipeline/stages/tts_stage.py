@@ -45,7 +45,8 @@ def run(ctx: Context):
     for i, sec in enumerate(sections):
         ctx.report(stage="tts", message=f"Narrating section {i + 1}/{len(sections)}")
         lines = []
-        for j, text in enumerate(_lines(str(sec["text"]))):
+        action = script.get("action_cut")
+        for j, text in enumerate([sec["text"]] if action else _lines(str(sec["text"]))):
             key = hashlib.sha256(f"{speed}:{text}".encode()).hexdigest()[:16]
             out = tts_dir / f"line_{i:03d}_{j:03d}_{key}.wav"
             if not out.exists() or out.stat().st_size <= 1000:
@@ -53,10 +54,31 @@ def run(ctx: Context):
             dur = ffprobe_duration(out)
             if dur <= 0:
                 raise RuntimeError(f"Empty narration in section {i+1}, line {j+1}")
+            if action:
+                # Fit each complete line to a whole number of video frames.
+                goal = script["shot_sec"]
+                dur_out = round(30 * max(3., min(4., max(dur / 1.2, min(goal, dur / .83))))) / 30
+                pace = max(.83, dur / (dur_out - .06))
+                if pace > 1.48:
+                    log.warning("Skipping overlong voice line %d", i+1)
+                    continue
+                fitted = tts_dir / f"fit_{i:04d}.wav"
+                run_command(["ffmpeg", "-y", "-i", str(out), "-af",
+                             f"atempo={pace:.7f},aresample=24000,apad,atrim=end_sample={round(dur_out*24000)}",
+                             "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(fitted)], capture=True)
+                out, dur = fitted, dur_out
             lines.append({"text": text, "seconds": dur})
             files.append(out)
         sec["spoken_lines"] = lines
         durs.append(sum(line["seconds"] for line in lines))
+    if script.get("action_cut"):
+        sections = [sec for sec in sections if sec["spoken_lines"]]
+        durs = [d for d in durs if d > 0]
+        if not sections:
+            raise RuntimeError("No narration fits the selected shots")
+        script["sections"] = sections
+        script["word_count"] = sum(len(sec["text"].split()) for sec in sections)
+        script["edit_sec"] = sum(durs)
     ctx.set("script", script)
     concat_list = tts_dir / "list.txt"
     concat_list.write_text("".join(f"file '{p.name}'\n" for p in files), encoding="utf-8")

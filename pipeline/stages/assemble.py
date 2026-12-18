@@ -80,7 +80,8 @@ def run(ctx: Context):
 
     narr_dur = ffprobe_duration(narration)
     final = ctx.outdir / "final.mp4"
-    duck = ctx.settings.get("duck_original") == "1"
+    action = (ctx.get("script") or {}).get("action_cut")
+    duck = not action and ctx.settings.get("duck_original") == "1"
     music_on = ctx.settings.get("background_music") == "1"
     subs_on = ctx.settings.get("subtitles") == "1"
     bgm = Path(__file__).resolve().parent.parent / "assets" / "bgm.mp3"
@@ -119,7 +120,7 @@ def run(ctx: Context):
     if subs_on:
         srt = _build_narration_srt(ctx, ctx.workdir / "narration.srt")
         if srt:
-            vf = ("subtitles=narration.srt:force_style="
+            vf = (f"subtitles={srt}:force_style="
                   "'FontSize=16,Outline=1,MarginV=24'")
 
     cmd += maps
@@ -139,7 +140,7 @@ def run(ctx: Context):
 
     # Verify recap length against the target (±10 %).
     actual = ffprobe_duration(final)
-    target = ctx.target_sec
+    target = ctx.get("script")["edit_sec"] if action else ctx.target_sec
     if target > 0:
         drift = abs(actual - target) / target
         if drift > 0.10:

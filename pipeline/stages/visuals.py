@@ -229,6 +229,8 @@ def _cut(src: Path, out: Path, start: float, length: float, height: int,
         cmd += ["-c:a", "aac", "-b:a", "96k", "-ac", "2"]
     else:
         cmd += ["-an"]
+    if not duck:
+        cmd[cmd.index("-vf")+1] += f",tpad=stop_mode=clone:stop_duration=0.2,trim=end_frame={round(length*30)}"
     cmd.append(str(out))
     # Sample the same decoded stream during encoding, without a second seek.
     preview = out.with_suffix(".gray")
@@ -380,21 +382,23 @@ def run(ctx: Context):
 
     if len(durs) != len(script["sections"]):
         raise RuntimeError("Missing section timings")
-    durs = _fit_narration(ctx, durs)
+    action = bool(script.get("action_cut"))
+    if not action:
+        durs = _fit_narration(ctx, durs)
     audio_end = video_end = 0.0
-    duck = ctx.settings.get("duck_original") == "1"
+    duck = not action and ctx.settings.get("duck_original") == "1"
     height = _benchmark_resolution(src, ctx.workdir)
     clips_dir = ctx.workdir / "clips"
     clips_dir.mkdir(exist_ok=True)
     frames_dir = ctx.workdir / "frames"
 
     sections = script["sections"]
-    story_end = _story_end(src, ctx)
+    story_end = ctx.duration if action else _story_end(src, ctx)
     history = []
-    if story_end < ctx.duration or any(
+    if not action and (story_end < ctx.duration or any(
             s["movie_end"]-s["movie_start"] < durs[i]+1 or
             (i and s["movie_start"] < sections[i-1]["movie_end"])
-            for i,s in enumerate(sections)):
+            for i,s in enumerate(sections))):
         try:
             sections = _story_windows(sections, durs, story_end)
         except ValueError:
@@ -425,7 +429,11 @@ def run(ctx: Context):
         remaining = max(0.4, audio_end - video_end)
         if i == len(sections) - 1:
             remaining += 0.1  # final mux trims to the exact narration length
-        chosen = _sync_shots(ctx, cands, sec, remaining, story_end)
+        if action:
+            start = sec["center"] - narr_dur/2
+            chosen = [({"start": start, "bounds": (ms, me)}, narr_dur)]
+        else:
+            chosen = _sync_shots(ctx, cands, sec, remaining, story_end)
 
         # Track the strongest mid-film captioned frame for the thumbnail.
         mid = (ms + me) / 2
@@ -443,7 +451,10 @@ def run(ctx: Context):
         if not sec_clips:
             raise RuntimeError(f"no clips produced for section {i + 1}")
         sec_out = ctx.workdir / f"sec_{i:03d}.mp4"
-        _concat(sec_clips, sec_out, ctx.workdir)
+        if action:
+            sec_clips[0].replace(sec_out)
+        else:
+            _concat(sec_clips, sec_out, ctx.workdir)
         for f in sec_clips:
             f.unlink(missing_ok=True)
         section_videos.append(str(sec_out))
@@ -456,7 +467,11 @@ def run(ctx: Context):
     pick = best_frame[1] if best_frame[1] else (
         sorted(scenes, key=lambda s: abs((s["start"] + s["end"]) / 2 - ctx.duration / 2))
         or [{}])[0].get("frame", "")
-    if pick and (frames_dir / pick).exists():
+    if action:
+        center = sections[len(sections)//2]["center"]
+        run_command(["ffmpeg", "-y", "-ss", str(center), "-i", str(src), "-frames:v", "1",
+                     "-vf","scale=1280:-2","-q:v","4",str(thumb_src)],capture=True,check=False)
+    elif pick and (frames_dir / pick).exists():
         shutil.copy2(frames_dir / pick, thumb_src)
     else:
         # last resort: grab the middle of the film
