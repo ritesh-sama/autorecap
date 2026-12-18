@@ -96,10 +96,12 @@ def run(ctx: Context):
         # amix inputs: narration first (duration=first → narration drives length),
         # optional original audio at 8 %, optional music at 12 %.
         labels: list[str] = []
-        filter_parts.append("[1:a]volume=1.0[a1]")
+        filter_parts.append("[1:a]asplit=2[a1][voice]" if duck else "[1:a]anull[a1]")
         labels.append("[a1]")
         if duck:
-            filter_parts.append("[0:a]volume=0.08[a0]")
+            filter_parts.append("[0:a]volume=0.08[bed]")
+            filter_parts.append("[bed][voice]sidechaincompress=threshold=0.015:ratio=8:"
+                                "attack=5:release=350:detection=rms[a0]")
             labels.append("[a0]")
         if music_on:
             filter_parts.append("[2:a]volume=0.12[a2]")
