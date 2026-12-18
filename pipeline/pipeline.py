@@ -77,11 +77,9 @@ def _maybe_chain(ctx: Context, after_stage: str) -> bool:
     elapsed = ctx.elapsed_min
     if mode != "always" and elapsed <= ctx.cfg.chain_after_min:
         return False
-    ctx.report(
-        stage=nxt,
+    ctx.client.dispatch_next(nxt, STAGE_PROGRESS[nxt],
         message=(f"Chaining run: '{after_stage}' took {elapsed:.0f} min "
                  f"(split_mode={mode}) → next run starts at '{nxt}'"),
-        result={"next_stage": nxt},
     )
     log.info("chained to stage %s", nxt)
     ctx.mark_terminal()  # this run ends cleanly; worker dispatches the next
@@ -134,6 +132,9 @@ def main() -> int:
                 log.info("stage %s already done — skipping", stage)
                 continue
             ctx.stage_start(stage)
+            if stage == "visuals" and not ctx.source_path():
+                ctx.report(stage=stage, message="Restoring source video from Drive")
+                ctx.drive().download(cfg.file_id, ctx.workdir / "source.mkv")
             mod.run(ctx)
             ctx.mark_done(stage)
 

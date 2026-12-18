@@ -51,7 +51,7 @@ def run(ctx: Context):
     for i, group in enumerate(groups):
         sec = group[0]
         size = len(group)
-        ctx.report(stage="tts", message=f"Narrating passage {i + 1}/{len(groups)}")
+        ctx.report(stage="tts", progress=65 + 14 * i // len(groups), message=f"Narrating passage {i + 1}/{len(groups)}")
         lines = []
         action = script.get("action_cut")
         for j, text in enumerate([" ".join(s["text"] for s in group)] if action else _lines(str(sec["text"]))):
@@ -124,5 +124,5 @@ def run(ctx: Context):
                 "movie_end": s["movie_end"]}
                for i, (d, s) in enumerate(zip(durs, sections))])
     log.info("narration.wav %.1fs in %d clips", total, len(durs))
-    ctx.report(stage="tts",
+    ctx.report(stage="tts", progress=79,
                message=f"Narration ready: {total/60:.1f} min over {len(durs)} sections")

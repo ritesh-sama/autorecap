@@ -148,10 +148,13 @@ class Context:
     def download_bundle(self) -> dict:
         folder = self.drive().ensure_folder("AutoRecap Work")
         name = f"autorecap-work-{self.cfg.job_id}.json"
-        for f in self.drive().list_folder(folder):
+        for f in sorted(self.drive().list_folder(folder), key=lambda item: item["createdTime"], reverse=True):
             if f["name"] == name:
                 self.drive().download(f["id"], self.bundle_path())
-                return json.loads(self.bundle_path().read_text(encoding="utf-8"))
+                bundle = json.loads(self.bundle_path().read_text(encoding="utf-8"))
+                if bundle.get("job_id") != self.cfg.job_id or bundle.get("file_id") != self.cfg.file_id:
+                    raise ValueError("Work bundle belongs to another job or source")
+                return bundle
         raise FileNotFoundError(
             f"work bundle {name} not found — this run cannot resume from "
             f"stage '{self.cfg.start_stage}'. Re-run from 'download'."
