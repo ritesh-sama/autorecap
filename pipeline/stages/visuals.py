@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -190,6 +191,60 @@ def _fit_narration(ctx, durs):
     return adjusted
 
 
+def _credit_start(raw, offset, duration):
+    """Require sustained near-black backgrounds with bright lettering in the tail."""
+    size = 160 * 90
+    cards = []
+    for i in range(0, len(raw)-size+1, size):
+        frame = raw[i:i+size]
+        dark = sum(x < 16 for x in frame) / size
+        bright = sum(x > 80 for x in frame) / size
+        cards.append(dark >= .68 and .004 <= bright <= .24)
+    for j in range(len(cards)-5):
+        if cards[j] and sum(cards[j:j+6]) >= 4 and sum(cards[j:]) >= .60*len(cards[j:]):
+            return max(0., offset + j*5 - 3)
+    return duration
+
+
+def _story_end(src, ctx):
+    duration = ctx.duration
+    if duration < 240:
+        return duration
+    offset = max(duration * .78, duration - 600)
+    try:
+        proc = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(offset), "-i", str(src),
+            "-an", "-vf", "fps=1/5,scale=160:90,format=gray", "-f", "rawvideo", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=180, check=True)
+    except subprocess.SubprocessError:
+        log.warning("Credit scan unavailable")
+        return duration
+    end = _credit_start(proc.stdout, offset, duration)
+    if end < duration:
+        # A long dialogue-free lead-in can contain animated credits as well.
+        last = max((float(t["end"]) for t in ctx.get("transcript") or []
+                    if t.get("end") and t["end"] <= end and t.get("text","").strip()), default=0)
+        if 0 < end-last < 150 and last > duration*.72:
+            end = min(end, last+12)
+        log.info("Excluding likely credits after %.1fs", end)
+    return end
+
+
+def _story_windows(sections, durs, end):
+    # Reserve enough distinct footage for each remaining section, working backwards.
+    result = []
+    for sec, dur in reversed(list(zip(sections, durs))):
+        hi = min(float(sec["movie_end"]), end)
+        need = dur + 1
+        if hi < need:
+            hi = end
+        lo = max(0., min(float(sec["movie_start"]), hi-need))
+        if hi <= lo:
+            raise ValueError("Not enough footage before credits")
+        result.append(dict(sec, movie_start=lo, movie_end=hi))
+        end = lo
+    return result[::-1]
+
+
 def run(ctx: Context):
     src = ctx.source_path()
     script = ctx.get("script")
@@ -211,6 +266,18 @@ def run(ctx: Context):
     frames_dir = ctx.workdir / "frames"
 
     sections = script["sections"]
+    story_end = _story_end(src, ctx)
+    if story_end < ctx.duration:
+        try:
+            sections = _story_windows(sections, durs, story_end)
+        except ValueError:
+            # Overlapping model windows: allocate the available story proportionally.
+            cursor = 0.
+            sections = [dict(sec) for sec in sections]
+            for sec, dur in zip(sections, durs):
+                sec["movie_start"] = cursor
+                cursor += story_end * dur / sum(durs)
+                sec["movie_end"] = cursor
     section_videos: list[str] = []
     best_frame: tuple[float, str] = (-1.0, "")
 
@@ -231,7 +298,7 @@ def run(ctx: Context):
         remaining = max(0.4, audio_end - video_end)
         if i == len(sections) - 1:
             remaining += 0.1  # final mux trims to the exact narration length
-        chosen = _plan_shots(cands, sec, remaining, ctx.duration)
+        chosen = _plan_shots(cands, sec, remaining, story_end)
 
         # Track the strongest mid-film captioned frame for the thumbnail.
         mid = (ms + me) / 2
