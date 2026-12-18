@@ -1,0 +1,27 @@
+name: AutoRecap maintenance
+on:
+  schedule:
+    - cron: '17 21 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/maintenance.yml']
+permissions:
+  contents: read
+concurrency:
+  group: autorecap-maintenance
+  cancel-in-progress: false
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install requests
+      - name: Recover missed handoffs and retire temporary files
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
+        run: python3 pipeline/maintenance.py

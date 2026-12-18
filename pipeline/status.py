@@ -69,6 +69,25 @@ class WorkerClient:
         """{job: {...}, settings: {...}} — fatal on failure."""
         return self._req("GET", f"/internal/jobs/{self.job_id}/config", fatal=True)
 
+    def dispatch_next(self, stage, progress, message):
+        # Dispatch is not idempotent. Never retry a POST on a lost response.
+        body = dict(status="running", stage=stage, progress=progress,
+                    message=message, result={"next_stage": stage})
+        if self.run_url:
+            body["run_url"] = self.run_url
+        reply = self._req("POST", f"/internal/jobs/{self.job_id}/status",
+                          body, retries=1, timeout=60)
+        if reply.get("ignored"):
+            return
+        # Older Workers return the pre-dispatch status even on GitHub failure.
+        job = self.get_config()["job"]
+        if job["status"] == "failed":
+            raise WorkerError(job.get("error") or "Dispatch failed")
+        if job["status"] == "running" and job.get("message") == message:
+            raise WorkerError("Worker did not confirm dispatch")
+        if not reply.get("ok") and job.get("message") != f"Chained run dispatched (stage={stage}).":
+            raise WorkerError("No acknowledgement for dispatch")
+
     def report(self, *, status=None, stage=None, progress=None, message=None,
                error=None, result=None) -> dict:
         body = {}
