@@ -20,21 +20,21 @@ OUTLINE_MAX_CHARS = 28_000  # hard cap fed into the script stage
 
 CHUNK_PROMPT = """You are analyzing one chronological chunk of a film transcript \
 (with timestamps in seconds). Produce a JSON object:
-{{
+{
  "summary": "what happens in this chunk, 3-6 sentences, factual",
- "characters": [{{"name": "...", "role": "..."}}],
- "events": [{{"t": <seconds>, "desc": "what happens"}}],
- "beats": [{{"t": <seconds>, "note": "emotional beat / shift"}}]
-}}
+ "characters": [{"name": "...", "role": "...", "aliases": ["other supported names"], "forms": "when each name applies"}],
+ "events": [{"t": <seconds>, "desc": "who does what to whom, goal and result if established"}],
+ "beats": [{"t": <seconds>, "note": "emotional beat / shift"}]
+}
 Rules: only use information present in the transcript; keep every event's original \
-timestamp t; merge different names of the same character; if the transcript is \
+timestamp t; retain names, aliases and forms separately for each character; if the transcript is \
 sparse, infer minimally and stay factual."""
 
 MERGE_PROMPT = """You are merging {n} chronological summaries of consecutive parts \
 of the SAME film into one outline. Inputs are JSON objects with keys \
 summary/characters/events/beats (timestamps t in seconds, absolute). Produce ONE \
 JSON object of the same shape covering ALL inputs in order: combine summaries into \
-one flowing summary (keep it under 600 words), unify characters, concatenate \
+one flowing summary (keep it under 600 words), unify characters preserving all supported aliases and form changes, concatenate \
 events and beats sorted by t, and preserve every timestamp. Only information from \
 the inputs may appear in the output."""
 

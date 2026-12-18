@@ -121,7 +121,9 @@ def run(ctx: Context):
 Return JSON {"shots":[{"i":0,"score":5,"caption":"A man snatches the bag and runs outside."}]}.
 For each strip write ONE 8-10 word present-tense sentence describing only its visible action.
 Use plain spoken English, a specific subject, active verb and concrete object or result.
-Treat this as a first pass. Identify people by visible features only. A uniform does
+Treat this as a first pass. Use the exact fictional character name when unmistakable across frames.
+Record the visible form, not an assumed identity under a mask. Otherwise describe
+the action without guessing. Keep actor and recipient distinct. A uniform does
 not prove a job, identity or allegiance. Never infer disguises, powers or hidden identities.
 If ANY panel belongs to studio branding, superhero logo montages, animated studio idents,
 opening sequences, episode titles, recaps of previous episodes, end-credit artwork or text,
