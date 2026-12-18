@@ -118,11 +118,12 @@ def run(ctx: Context):
         "setting/location, who is visible, what is happening, and mood/lighting. "
         "Be concrete and literal — later stages match narration to these captions, "
         "so never invent plot details that are not visible. Indices must match the "
-        f"image order 0..{len(kept) - 1}."
+        "image order within this batch, starting at zero."
     )
     total_batches = (len(kept) + BATCH - 1) // BATCH
     for bi in range(total_batches):
         chunk = kept[bi * BATCH:(bi + 1) * BATCH]
+        chunk = [sc for sc in chunk if (frames_dir / sc["frame"]).exists()]
         images = []
         for j, sc in enumerate(chunk):
             fp = frames_dir / sc["frame"]
@@ -132,14 +133,13 @@ def run(ctx: Context):
             continue
         ctx.report(stage="scenes",
                    message=f"Captioning scenes {bi * BATCH + 1}–{bi * BATCH + len(chunk)} of {len(kept)}")
-        idx0 = bi * BATCH
-        local_prompt = prompt + f" The first image is index {idx0}."
+        local_prompt = prompt + f" Use indices 0 through {len(images)-1}."
         try:
             reply = llm.generate(local_prompt, images=images, json_mode=True,
                                  temperature=0.2, max_tokens=4096)
             caps = _parse_captions(reply, len(chunk))
             for j, sc in enumerate(chunk):
-                sc["caption"] = caps.get(idx0 + j, "")[:400]
+                sc["caption"] = caps.get(j, "")[:400]
         except Exception as e:  # noqa: BLE001 — one retry, then captionless
             log.warning("caption batch %d failed (%s) — retrying once", bi, e)
             try:
@@ -147,7 +147,7 @@ def run(ctx: Context):
                                      max_tokens=4096)
                 caps = _parse_captions(reply, len(chunk))
                 for j, sc in enumerate(chunk):
-                    sc["caption"] = caps.get(idx0 + j, "")[:400]
+                    sc["caption"] = caps.get(j, "")[:400]
             except Exception as e2:  # noqa: BLE001
                 log.warning("caption batch %d retry failed: %s", bi, e2)
 
