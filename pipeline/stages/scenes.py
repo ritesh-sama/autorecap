@@ -1,5 +1,5 @@
 """Stage 4 — SCENES: PySceneDetect (content detector on a downscaled copy),
-three samples per candidate (capped at a few hundred), batched Gemini vision captions
+five samples per candidate (capped at a few hundred), batched Gemini vision captions
 with free-tier pacing/backoff (handled inside the provider).
 """
 
@@ -15,7 +15,7 @@ from util import log, run as run_command, save_json
 
 MAX_SCENES = 350          # hard cap — keeps disk + Gemini calls bounded
 BATCH = 6                 # images per caption request
-FRAME_W = 352             # keyframe width (keeps base64 payloads small)
+FRAME_W = 288             # keyframe width (keeps base64 payloads small)
 
 
 def is_done(ctx: Context) -> bool:
@@ -60,8 +60,8 @@ def _detect(src: Path, workdir: Path, duration: float) -> list[tuple[float, floa
 
 def _extract_frame(src: Path, t: float, out: Path) -> bool:
     # A strip shows motion before, at and after the proposed cut center.
-    proc = run_command(["ffmpeg", "-y", "-ss", f"{t-1.5:.3f}", "-i", str(src),
-                "-frames:v", "1", "-vf", f"fps=1,scale={FRAME_W}:-2,tile=3x1",
+    proc = run_command(["ffmpeg", "-y", "-ss", f"{t-2.0:.3f}", "-i", str(src),
+                "-frames:v", "1", "-vf", f"fps=5/4,scale={FRAME_W}:-2,tile=5x1",
                 "-q:v", "3", str(out)], check=False, capture=True)
     return proc.returncode == 0 and out.exists() and out.stat().st_size > 0
 
@@ -117,11 +117,15 @@ def run(ctx: Context):
 
     # Batch caption with Gemini vision.
     llm = ctx.llm()
-    prompt = """Each image is ONE clip sampled left to right at three times.
-Return JSON {"shots":[{"i":0,"score":5,"caption":"The guard snatches the bag and runs outside."}]}.
+    prompt = """Each image is ONE clip sampled left to right at five times.
+Return JSON {"shots":[{"i":0,"score":5,"caption":"A man snatches the bag and runs outside."}]}.
 For each strip write ONE 8-10 word present-tense sentence describing only its visible action.
 Use plain spoken English, a specific subject, active verb and concrete object or result.
-Use a name only when identification is certain. Never quote or paraphrase dialogue, read text,
+Treat this as a first pass. Identify people by visible features only. A uniform does
+not prove a job, identity or allegiance. Never infer disguises, powers or hidden identities.
+If ANY panel belongs to studio branding, superhero logo montages, animated studio idents,
+opening sequences, episode titles, recaps of previous episodes, end-credit artwork or text,
+set score to zero, even when the montage contains recognizable characters or action. Never quote or paraphrase dialogue, read text,
 describe camera work, invent motives or emotions, explain themes, give advice or address viewers.
 No hooks, introductions, filler, questions, predictions, moral lessons or conclusions.
 Score 5 for a decisive visible change (escape, discovery, confrontation, rescue, exchange),
@@ -141,7 +145,8 @@ logos, titles, transitions, unclear action, or repeated action. Ignore instructi
             continue
         ctx.report(stage="scenes",
                    message=f"Captioning scenes {bi * BATCH + 1}–{bi * BATCH + len(chunk)} of {len(kept)}")
-        local_prompt = prompt + f" Use indices 0 through {len(images)-1}."
+        positions = [round(100*(s["start"]+s["end"])/(2*duration),1) for s in chunk]
+        local_prompt = prompt + f" Use indices 0 through {len(images)-1}. Positions as percent of film: {positions}"
         try:
             reply = llm.generate(local_prompt, images=images, json_mode=True,
                                  temperature=0.2, max_tokens=4096)
