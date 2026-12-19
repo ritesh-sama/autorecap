@@ -1,9 +1,5 @@
 """Gemini provider — raw REST (google generativelanguage API), free tier.
-
-Free-tier discipline (as of Dec 2026):
-  • default model gemini-3.5-flash-lite ≈ 15 RPM / 500 req/day per project
-  • we pace requests ≥ 4.5 s apart and back off exponentially on 429/5xx
-  • daily budget is comfortable: ~90 calls for a full 2-hour movie
+Pace calls, bound retries, and interrupt the whole analysis on persistent throttling.
 """
 
 from __future__ import annotations
@@ -14,18 +10,19 @@ import time
 
 import requests
 
-from .base import BaseProvider, LLMError
+from .base import BaseProvider, LLMError, ProviderUnavailable
 
 log = logging.getLogger("autorecap")
 
 MIN_INTERVAL_S = 4.5      # 15 RPM headroom
-MAX_RETRIES = 6
+MAX_RETRIES = 4
 
 
 class GeminiProvider(BaseProvider):
     ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     def __init__(self, api_key: str, model: str):
+        self.cache = None
         self.api_key = api_key
         self.model = model
         self._last_call = 0.0
@@ -59,7 +56,15 @@ class GeminiProvider(BaseProvider):
         want_json = json_mode
         url = self.ENDPOINT.format(model=self.model)
 
+        cache = self.cache if json_mode else None
+        if cache:
+            key = cache.key(self.model, body)
+            saved = cache.entries.get(key)
+            if isinstance(saved, str) and saved.strip():
+                return saved
+
         last_err = None
+        limited = False
         for attempt in range(MAX_RETRIES):
             if want_json:
                 body["generationConfig"]["responseMimeType"] = "application/json"
@@ -68,11 +73,12 @@ class GeminiProvider(BaseProvider):
             self._pace()
             try:
                 res = requests.post(
-                    f"{url}?key={self.api_key}", json=body, timeout=180,
+                    url, headers={"x-goog-api-key": self.api_key}, json=body, timeout=90,
                 )
             except requests.RequestException as e:
-                last_err = f"network: {e}"
-                time.sleep(min(60, 2 ** attempt * 5))
+                last_err = type(e).__name__
+                if attempt + 1 < MAX_RETRIES:
+                    time.sleep(5 * 2 ** attempt)
                 continue
 
             if res.status_code == 200:
@@ -88,6 +94,8 @@ class GeminiProvider(BaseProvider):
                 )
                 if not txt.strip():
                     raise LLMError(f"empty reply: {str(cand)[:300]}")
+                if cache:
+                    cache.remember(key, txt)
                 return txt
 
             if res.status_code == 400 and want_json and "responseMimeType" in str(res.text):
@@ -95,17 +103,21 @@ class GeminiProvider(BaseProvider):
                 want_json = False
                 continue
             if res.status_code in (429, 500, 502, 503):
-                wait = min(90, 2 ** attempt * 8)
-                ra = res.headers.get("retry-after")
-                if ra and ra.isdigit():
-                    wait = max(wait, int(ra))
-                log.warning("gemini %s → sleeping %ss (attempt %d)",
-                            res.status_code, wait, attempt + 1)
+                limited |= res.status_code == 429
+                last_err = f"HTTP {res.status_code}"
+                retry = res.headers.get("retry-after", "")
+                wait = max(8 * 2 ** attempt, int(retry) if retry.isdigit() else 0)
+                if (attempt + 1 == MAX_RETRIES or wait > 90 or
+                        (res.status_code == 429 and "perday" in res.text.lower())):
+                    break
+                log.warning("Gemini %s, retrying in %ds", last_err, wait)
                 time.sleep(wait)
-                last_err = f"HTTP {res.status_code}: {res.text[:200]}"
                 continue
             if res.status_code == 403 and "API_KEY_INVALID" in res.text:
                 raise LLMError("Gemini API key invalid")
             raise LLMError(f"gemini HTTP {res.status_code}: {res.text[:400]}")
 
-        raise LLMError(f"gemini retries exhausted: {last_err}")
+        if limited:
+            raise ProviderUnavailable("Gemini quota or rate limit reached (HTTP 429). "
+                                      "Retry when quota is available.")
+        raise ProviderUnavailable(f"Gemini unavailable ({last_err}). Retry later.")

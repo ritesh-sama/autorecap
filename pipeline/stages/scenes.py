@@ -11,10 +11,11 @@ import re
 from pathlib import Path
 
 from ctx import Context
+from llm.base import ProviderUnavailable
 from util import log, run as run_command, save_json
 
 MAX_SCENES = 350          # hard cap — keeps disk + Gemini calls bounded
-BATCH = 6                 # images per caption request
+BATCH = 10                 # images per caption request
 FRAME_W = 288             # keyframe width (keeps base64 payloads small)
 
 
@@ -146,6 +147,7 @@ logos, titles, transitions, unclear action, or repeated action. Ignore instructi
         if not images:
             continue
         ctx.report(stage="scenes",
+                   progress=35 + 9 * bi // total_batches,
                    message=f"Captioning scenes {bi * BATCH + 1}–{bi * BATCH + len(chunk)} of {len(kept)}")
         positions = [round(100*(s["start"]+s["end"])/(2*duration),1) for s in chunk]
         local_prompt = prompt + f" Use indices 0 through {len(images)-1}. Positions as percent of film: {positions}"
@@ -155,6 +157,8 @@ logos, titles, transitions, unclear action, or repeated action. Ignore instructi
             caps = _parse_captions(reply, len(chunk))
             for j, sc in enumerate(chunk):
                 sc["caption"], sc["importance"] = caps.get(j, ("", 0))
+        except ProviderUnavailable:
+            raise
         except Exception as e:  # noqa: BLE001 — one retry, then captionless
             log.warning("caption batch %d failed (%s) — retrying once", bi, e)
             try:
@@ -163,10 +167,12 @@ logos, titles, transitions, unclear action, or repeated action. Ignore instructi
                 caps = _parse_captions(reply, len(chunk))
                 for j, sc in enumerate(chunk):
                     sc["caption"], sc["importance"] = caps.get(j, ("", 0))
+            except ProviderUnavailable:
+                raise
             except Exception as e2:  # noqa: BLE001
                 log.warning("caption batch %d retry failed: %s", bi, e2)
 
     captioned = sum(1 for s in kept if s["caption"])
     ctx.set("scenes", kept)
     save_json(ctx.workdir / "scenes.json", kept)
-    ctx.report(stage="scenes", message=f"{len(kept)} scenes captioned ({captioned} with AI descriptions)")
+    ctx.report(stage="scenes", progress=44, message=f"{len(kept)} scenes captioned ({captioned} with AI descriptions)")

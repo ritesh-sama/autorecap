@@ -10,6 +10,10 @@ from typing import Optional
 from util import strip_code_fences  # pipeline/ is on sys.path (flat module)
 
 
+class ProviderUnavailable(RuntimeError):
+    """Persistent quota or service error. Stage fallbacks must not retry it."""
+
+
 class LLMError(RuntimeError):
     pass
 

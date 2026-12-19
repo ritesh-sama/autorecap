@@ -14,7 +14,7 @@ DAY = timedelta(days=1)
 def identify(item):
     if item.get("isAppAuthorized") is not True:
         return
-    for pattern, mime in [(r"autorecap-work-" + UUID + r"\.json", "application/json"),
+    for pattern, mime in [(r"autorecap-(?:work|analysis)-" + UUID + r"\.json", "application/json"),
                           (r"autorecap-narr-" + UUID + r"\.wav", "audio/wav")]:
         match = re.fullmatch(pattern, item["name"])
         if match and item["mimeType"] == mime:
@@ -33,7 +33,7 @@ def maintain(client, drive, items, clean):
     if (job["status"] == "running" and stage in ("tts", "visuals")
             and (job.get("message") or "").startswith("Chaining run:")
             and age(job["updated_at"]) > timedelta(minutes=15)
-            and any(i["name"].endswith(".json") for i in items)):
+            and any(i["name"] == f"autorecap-work-{client.job_id}.json" for i in items)):
         client.dispatch_next(stage, STAGE_PROGRESS[stage], "Recovering missed handoff")
         print("Requested continuation at", stage)
         return
