@@ -111,8 +111,9 @@ def _review(ctx, shots):
     cast = cast_names(outline)
     matches = {}
     shots = sorted(shots, key=lambda shot: shot["start"])
-    for base in range(0, len(shots), 10):
-        batch = shots[base:base+10]
+    batch_size = min(10, getattr(llm, "max_images", 10))
+    for base in range(0, len(shots), batch_size):
+        batch = shots[base:base+batch_size]
         ctx.report(stage="script", message=f"Checking actions and identities {base+1}–{base+len(batch)} of {len(shots)}")
         rows, images = [], []
         for i, sc in enumerate(batch):

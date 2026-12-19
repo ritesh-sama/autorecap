@@ -461,3 +461,17 @@ curl "http://localhost:8787/cdn-cgi/handler/scheduled"
 - Python: all modules import, SRT parser, script validator (±10 % + bounds),
   TF-IDF ranking, JSON extraction, chunking, config guards, workflow YAML parse,
   dashboard JS syntax check
+# Optional Groq free-plan AI provider
+
+The pipeline can use Groq's Qwen vision model for scene captions, clip review,
+story analysis and script writing. In GitHub repository **Settings → Secrets and
+variables → Actions**, create secret `GROQ_API_KEY` with your GroqCloud API key,
+then set repository variable `LLM_PROVIDER` to `groq`. The key stays in Actions;
+do not add it to the website, repository files, or dashboard settings.
+
+Groq permits three images per request for this model; AutoRecap uses two to
+leave room in the free plan's token budget, so it uses smaller
+scene and clip-review batches when selected. The free plan has daily token and
+request limits; a full film may exhaust them. On quota exhaustion the job stops
+with a clear error and its completed analysis checkpoint can be resumed later.
+The website's Gemini model selector applies only when `LLM_PROVIDER=gemini`.

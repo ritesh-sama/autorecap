@@ -7,10 +7,11 @@
 #
 # Repository configuration (Settings → Secrets and variables → Actions):
 #   Variables: WORKER_URL   https://autorecap-api.<sub>.workers.dev
-#              LLM_PROVIDER  gemini (default) | ollama   [optional]
+#              LLM_PROVIDER  gemini (default) | groq | ollama   [optional]
 #              OLLAMA_URL / OLLAMA_MODEL                  [optional]
 #   Secrets:   PIPELINE_SECRET  must equal `wrangler secret put PIPELINE_SECRET`
 #              GEMINI_API_KEY   Google AI Studio key (free tier)
+#              GROQ_API_KEY     GroqCloud key (for LLM_PROVIDER=groq)
 #
 # Free-tier limits respected here: CPU-only, 6-hour job cap (timeout-minutes 350
 # + split mode), ~14 GB disk (pip/HF caches cached, intermediates deleted by the
@@ -79,6 +80,7 @@ jobs:
           WORKER_URL: ${{ vars.WORKER_URL }}
           PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
           OLLAMA_URL: ${{ vars.OLLAMA_URL }}
           OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
