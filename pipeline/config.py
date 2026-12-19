@@ -4,7 +4,8 @@ All secrets come from GitHub Actions secrets/vars — never from code:
   WORKER_URL        (var)     https://autorecap-api.<sub>.workers.dev
   PIPELINE_SECRET   (secret)  shared X-Pipeline-Secret header
   GEMINI_API_KEY    (secret)  Gemini API key (free tier) — for LLM_PROVIDER=gemini
-  LLM_PROVIDER      (var, optional)  gemini (default) | ollama
+  GROQ_API_KEY      (secret)  Groq API key — for LLM_PROVIDER=groq
+  LLM_PROVIDER      (var, optional)  gemini (default) | groq | ollama
   OLLAMA_URL        (var, optional)  http://localhost:11434 for local Ollama
   OLLAMA_MODEL      (var, optional)  e.g. llama3.2
   JOB_ID, FILE_ID   (workflow_dispatch inputs)
@@ -39,6 +40,7 @@ class Config:
     worker_url: str
     pipeline_secret: str
     gemini_api_key: str
+    groq_api_key: str
     llm_provider: str
     ollama_url: str
     ollama_model: str
@@ -83,6 +85,7 @@ def load() -> Config:
         worker_url=_env("WORKER_URL").rstrip("/"),
         pipeline_secret=_env("PIPELINE_SECRET"),
         gemini_api_key=_env("GEMINI_API_KEY"),
+        groq_api_key=_env("GROQ_API_KEY"),
         llm_provider=(_env("LLM_PROVIDER", "gemini") or "gemini").lower(),
         ollama_url=_env("OLLAMA_URL", "http://localhost:11434"),
         ollama_model=_env("OLLAMA_MODEL", "llama3.2"),
