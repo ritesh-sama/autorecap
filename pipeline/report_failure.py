@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safety net for .github/workflows/recap.yml (`if: always() && failure()`).
+"""Safety net for .github/workflows/recap.yml (`if: always() && (failure() || cancelled())`).
 
 If the pipeline process died hard (OOM, segfault, install failure) without
 reporting a terminal status, this script reports `failed` to the Worker with
@@ -38,6 +38,20 @@ def main() -> int:
             stage = state.get("last_stage") or "setup"
         except (ValueError, OSError):
             pass
+
+    # Do not overwrite an explicit cancellation or a newer runner.
+    try:
+        from status import WorkerClient
+        current = WorkerClient(worker, secret, job_id).get_config()["job"]
+        if current["status"] not in ("running", "queued"):
+            return 0
+        run_id = os.getenv("GITHUB_RUN_ID")
+        if (current["status"] == "running" and run_id and current.get("github_run_url")
+                and not current["github_run_url"].endswith("/" + run_id)):
+            return 0
+    except Exception:
+        print("Could not verify runner ownership, skipping fallback")
+        return 0
 
     body = {
         "status": "failed",

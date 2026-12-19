@@ -6,6 +6,7 @@ from stages.visuals import _story_end
 from PIL import Image
 import numpy as np
 from ctx import Context
+from llm.base import ProviderUnavailable
 from util import log, word_count
 
 _REJECT = re.compile(
@@ -147,6 +148,8 @@ def _review(ctx, shots):
                             matches[name] = row["cues"][name][:120]
                         accepted.append(dict(batch[i],caption=line,importance=row["score"],names=names))
                 break
+            except ProviderUnavailable:
+                raise
             except Exception as exc:
                 log.warning("Clip review %d attempt %d: %s",base,attempt+1,exc)
     return sorted(accepted, key=lambda shot: shot["start"])
@@ -241,6 +244,8 @@ Single shot allowed only when input has one shot. End each group with a period."
                 if len(result) != len(batch):
                     raise ValueError("Include every shot")
                 break
+            except ProviderUnavailable:
+                raise
             except Exception as exc:
                 error = f"Correct the previous format problem: {exc}"
         else:

@@ -74,6 +74,7 @@ jobs:
             --extra-index-url https://download.pytorch.org/whl/cpu
 
       - name: Run pipeline
+        timeout-minutes: 305  # leave time for reporting before the job deadline
         env:
           WORKER_URL: ${{ vars.WORKER_URL }}
           PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
@@ -90,7 +91,7 @@ jobs:
       # Report a terminal failure even if the process died without doing so
       # (install crash, OOM-killer, timeout). No-ops when already reported.
       - name: Report failure to AutoRecap
-        if: always() && failure()
+        if: always() && (failure() || cancelled())
         env:
           WORKER_URL: ${{ vars.WORKER_URL }}
           PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}

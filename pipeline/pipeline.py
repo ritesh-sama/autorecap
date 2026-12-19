@@ -160,6 +160,13 @@ def main() -> int:
         return 0
 
     except Exception as e:  # noqa: BLE001
+        ctx.flush_analysis()
+        from llm.base import ProviderUnavailable
+        if isinstance(e, ProviderUnavailable):
+            client.report(status="failed", stage=ctx.state.get("last_stage", "analysis"),
+                          error=str(e), message="Analysis interrupted. Retry when Gemini is available.")
+            ctx.mark_terminal()
+            return 1
         # YouTube quota is a *handled* state: retry next day, not a failure.
         from stages.upload import QuotaError
         tb = traceback.format_exc()

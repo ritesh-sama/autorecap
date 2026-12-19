@@ -37,7 +37,13 @@ class Context:
     def stage_done(self, stage: str) -> bool:
         return stage in self.state.get("done", {})
 
+    def flush_analysis(self):
+        cache = getattr(self._llm, "cache", None)
+        if cache:
+            cache.flush()
+
     def mark_done(self, stage: str):
+        self.flush_analysis()
         self.state.setdefault("done", {})[stage] = time.time()
         self.save_state()
 
@@ -77,6 +83,9 @@ class Context:
         if self._llm is None:
             from llm import get_provider
             self._llm = get_provider(self.cfg, self.settings)
+            if hasattr(self._llm, "cache"):
+                from llm.checkpoint import AnalysisCache
+                self._llm.cache = AnalysisCache(self)
         return self._llm
 
     def drive(self):
